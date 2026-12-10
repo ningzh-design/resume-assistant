@@ -1,0 +1,30 @@
+{
+  "headerLocation": {
+    "default": "Vancouver, BC",
+    "areas": [
+      {
+        "value": "Vancouver, BC",
+        "places": ["vancouver"]
+      },
+      {
+        "value": "Burnaby, BC",
+        "places": [
+          "burnaby", "richmond", "surrey", "new westminster", "coquitlam", "port coquitlam", "port moody",
+          "north vancouver", "west vancouver", "delta", "langley", "maple ridge", "pitt meadows", "white rock",
+          "metro vancouver", "greater vancouver", "lower mainland"
+        ]
+      }
+    ]
+  },
+  "restrictedExperience": {
+    "locationPattern": "",
+    "exemptLanes": ["ip-analysis"]
+  },
+  "portfolio": {
+    "hosts": ["alexmorgan.example", "www.alexmorgan.example"],
+    "projectHosts": {}
+  },
+  "mail": {
+    "accounts": []
+  }
+}

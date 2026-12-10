@@ -17,10 +17,17 @@ node_modules/
 .vite/
 .npm-cache/
 
-# Private workspace-only instructions and generated research
+# Private workspace-only instructions, applications and generated research
 starter-workspace/.private-rules.md
 starter-workspace/tmp/
 starter-workspace/reports/
+starter-workspace/applications/*
+!starter-workspace/applications/.gitkeep
+.claude/settings.local.json
+
+# Local Crawl4AI runtime and browser caches
+.venv-crawl4ai/
+.crawl4ai/
 
 # Private Resume Assistant workspace data
 /continue-resume-workspace/
@@ -33,7 +40,6 @@ starter-workspace/reports/
 /index.html
 /styles.css
 /cover-letter-template.html
-/agents.md
 /Skills.md
 /workflow_redesign.md
 
@@ -59,6 +65,9 @@ starter-workspace/reports/
 # Keep the public package files
 !/codex-skills/
 !/starter-workspace/
+!/.claude/
+!/AGENTS.md
+!/CLAUDE.md
 !/README.md
 !/LICENSE
 !/.gitignore

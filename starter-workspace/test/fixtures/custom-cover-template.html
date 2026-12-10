@@ -4,9 +4,16 @@
     <title>{{DOCUMENT_TITLE}}</title>
     <link rel="stylesheet" href="{{STYLES_HREF}}" />
   </head>
-  <body data-template="synthetic-fixture">
+  <body data-template="custom-fixture">
     <article class="cover-letter">
-      <header><h1>{{NAME}}</h1><p>{{CONTACT_LINES}}</p></header>
+      <header class="cover-letter-header">
+        <h1>{{NAME}}</h1>
+        <a href="{{EMAIL_HREF}}">{{EMAIL}}</a>
+        <a href="{{PORTFOLIO_HREF}}">{{PORTFOLIO}}</a>
+        <a href="{{LINKEDIN_HREF}}">{{LINKEDIN}}</a>
+        <span>{{PHONE}}</span>
+        <span>{{LOCATION}}</span>
+      </header>
       <section class="cover-letter-body">
         <h2>{{ROLE}} — {{COMPANY}}</h2>
         <p>{{SALUTATION}}</p>

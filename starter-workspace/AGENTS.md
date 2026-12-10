@@ -1,143 +1,71 @@
-# Resume Assistant Agent Guide
+# Resume Assistant — Working Rules
 
-This is the short, always-on contract for this workspace. Load detailed instructions only for the active phase.
+Read `../AGENTS.md` for the **Reply Contract** (verdict-first analysis replies, never ask for a resume upload, no unrequested advice), then `.private-rules.md` for the candidate’s standing preferences (copied from `private-rules.example.md` during setup). The Reply Contract overrides any workflow text below that seems to invite extra advice.
 
-## Instruction Priority
+## The One Goal: An Interview
 
-1. Follow the user's current request.
-2. Follow `.private-rules.md` when it exists; keep it private.
-3. Follow this file.
-4. Follow the one relevant phase document under `workflows/`.
-5. Use templates as implementation aids, not higher-priority policy.
+Job analysis and resume tailoring have one purpose, and it ranks above every other criterion in this workspace: **this employer invites the candidate to an interview.** Requirement coverage, complete records, keyword counts, passing checks and tidy structure are means. None of them is a goal, and none is a reason to keep a choice that makes an interview less likely.
 
-Preserve user edits. Private rules may specialize defaults but never authorize invented resume facts.
+- **The test for every choice.** Which evidence to use, what goes first, what is cut, how a line is worded, whether the Profile stays: pick the option that makes the people who screen this application more likely to say "interview". They are the ATS or keyword filter, the recruiter's ten-second scan and the hiring manager's closer read.
+- **Analysis.** The analysis answers three questions: can an interview be reached for this job, what would win it (the requirements the screen will be decided on, and the reason to prefer the candidate over a typical applicant), and what would most likely screen the application out. Work that does not help answer them is not needed.
+- **Tailoring.** The top third of the page (header role, Q1–Q2, first entry) must answer the screening-decisive requirements; this is recorded in the Top-Third Gate of the Resume Plan and checked by `check-analysis --stage resume` and `export-pdf` (`templates/evidence-analysis.md`, Part 5). Space goes to what moves the screen decision. A true, well-written line that does not move it gives way to one that does.
+- **Full true strength.** State evidence as strongly as the facts allow. Keep the qualifiers that make a claim true (course, independent, co-op, in another country, basic level); add no other self-limiting wording.
+- **Facts are the boundary, not a competing goal.** An invented or inflated claim is never a route to an interview: it fails at the interview or the reference check, and agents do not write it. The goal chooses among true statements only.
+- **Standing rules serve this goal.** The layout, line-count, restricted-experience, section-order and reply rules were set by the user as the way to reach it; follow them. When one of them clearly lowers the interview chance for a specific job, do not obey it silently and do not break it silently: name the rule, the cost and the alternative in one line (the "Need you to confirm" line of the verdict, or the handoff) and let the user decide. Record the decision in `job-analysis.md`.
+- **Effort.** Triage tiers spend time where an interview is most likely. At any tier, a screening-decisive requirement that is supported but not visible in the top third is fixed, even when the fix goes past the tier's usual edit scope.
 
-## Phase Router
+## Authority And Routing
 
-| Active task | Read |
+Current explicit user instructions take precedence, followed by `.private-rules.md`, this file, the active phase workflow and its templates. Within all of them, the interview goal above decides every choice the rules leave open and every conflict between them. Verified facts remain a hard boundary at every level. A preference, score or keyword target never creates evidence.
+
+Workflow v3: four lanes, a five-minute triage for every job, effort sized by tier, one-page lane base resumes, and an optional contact-message draft for Tier A after export. Evidence analysis: a full-text Requirement Inventory before triage, an evidence card for every Must and Core requirement at Tiers A/B/C, and a Summary Map and bullet plan before writing (`templates/evidence-analysis.md`).
+
+| Task | Read |
 | --- | --- |
-| New workspace, intake, base template, reusable facts | `workflows/setup.md` |
-| Find or shortlist current job openings | `workflows/job-search.md` |
-| Capture job, import posting, fit/ATS analysis | `workflows/import-analysis.md` |
-| Rewrite resume, ATS/layout checks, compare, PDF | `workflows/resume-finalize.md` |
-| Draft or render a cover letter | `workflows/cover-letter.md` |
-| Read or update application tracking | `workflows/application-log.md` |
+| First-run setup, reusable facts, lane bases or template | `FIRST-TIME-SETUP.md`, `workflows/setup.md` |
+| Find or shortlist jobs (one direction per batch) | `workflows/job-search.md`, plus the user's `reports/job-search-query-library.md` and `reports/job-search-rotation.md` (created from `templates/job-search-directions-template.md`) |
+| Capture posting, history check, requirement inventory, triage, evidence cards | `workflows/import-analysis.md`, `templates/evidence-analysis.md` (Parts 1–2), `templates/triage.md` |
+| Tailor resume, check and export | `workflows/resume-finalize.md`, `templates/evidence-analysis.md` (Parts 3–5) |
+| Write or render a requested/required/Tier-A-optional letter (Mode A one-thread narrative or Mode B structured match; 160–260 words; direct hook, concrete stakes, peer-level close; never restates the resume or portfolio; outline first) | `workflows/cover-letter.md`, `templates/cover-letter-writing-guidelines.md` |
+| Only when the user asks: contact message, submission check, follow-up, interview preparation, funnel review | `workflows/follow-up-review.md`, `templates/outreach-message.md` |
+| Read/update application history | `workflows/application-log.md` |
+| A v1/v2 folder (has an `analysis-score` block) | `workflows/legacy/*-v2.md`; do not migrate it |
 
-For an end-to-end task, load the next phase only when reached. `README.md` is user documentation, not required execution context.
+Load only the active phase during a normal application. A workflow audit may inspect all phases. Installed skills are supporting guidance; their older A4, one-page-only, centered-header or cover-letter defaults do not override the current local rules. Material under `workflows/legacy/` and `templates/legacy/` is dated reference, not an alternative instruction source for v3 work.
 
-## Core Files
+## Truth And Evidence
 
-- `base/index.html`, `base/styles.css`: reusable resume source; never edit them for one job.
-- `base/cover-letter-template.html`: reusable cover-letter layout.
-- `master/master-resume.md`: short fact-base entry point.
-- `master/master-data/00-index.md`: authoritative fact-module router.
-- `applications/{yyyy-mm-dd-company-role}/`: all files for one job.
-- `job-posting.txt`: complete captured posting.
-- `job-analysis.md`: compact conclusions, evidence anchors, placement, and decisions.
-- `workflow-state.json`: v2 source, stage, decisions, template target, checks, and outputs.
+- Use English for application materials unless requested otherwise.
+- Candidate facts come from `master/master-data/`, the lane bases and explicit user-confirmed evidence. A posting establishes employer requirements, not candidate abilities.
+- Preserve formal titles, employers, dates, locations, qualifications, tool proficiency, metrics and work authorization. Never invent a functional title to make an unrelated role look relevant. Restricted experience (experience the candidate keeps off the resume by default, for example an earlier career in another country or an unrelated field; defined in `.private-rules.md`, Restricted Experience, and detected through `workspace.config.json` → `restrictedExperience`) stays off the resume by default; it appears only for the lanes listed in `restrictedExperience.exemptLanes` or when an evidence card shows restricted evidence is clearly stronger or the only evidence for a requirement. On a resume outside those lanes its entry heading is written `<recorded project role or functional description that fits the job> / <formal title>`, both parts taken from the fact base, with the employment dates and the true location. Conditional degrees (degrees listed only when the posting calls for them) are added to Education on any lane under the conditions in `.private-rules.md`, Restricted Experience. Restricted experience goes in the cover letter only with the user's approval for that letter (`.private-rules.md`, Restricted Experience and Cover Letters). Distinguish employment, co-op, independent, volunteer and academic evidence. Never upgrade adjacent experience into direct tenure.
+- Read the full posting at every tier and record every condition in the Requirement Inventory, including conditions outside the requirements list. At Tiers A, B and C every Must and Core capability requirement gets an evidence card: all candidate evidence from every fact module, the choice for this employer, strength and, for partial or transferable evidence, the bridge and its limit (Tier A adds Should rows). Tailoring then records the Summary Map (Q1–Q4 against the supported Must/Core rows) and a reader takeaway for every bullet (`templates/evidence-analysis.md`, `.private-rules.md`). At every tier only supported claims enter the resume and missing mandatory evidence stays explicit. Folders without the `<!-- evidence-analysis: 1 -->` marker predate this standard and keep their Evidence And Placement Matrix.
+- Use the exact filenames in `master/master-data/00-index.md`. Search every module with `npm run find-evidence` (or equivalent text search) and open only the matched headings; do not reload the complete fact base for each phase, and do not limit the search to the lane base or the routed modules.
+- A concrete fact supplied in response to a missing-evidence question may be added to its specific fact module and evidence-map entry; record and report that change. Confirm unrelated volunteered facts before making them durable.
 
-## Active Application Boundary
+## Personal Files And Template
 
-- Resolve one active application folder from the request, import result, or explicit path.
-- Read and write only that folder by default; do not scan historical applications for context or status.
-- The read-only historical preflight may inspect `application-log.md`; inspect a prior folder only when a matching log row points to it.
-- Keep full source text in `job-posting.txt` and analysis concise.
-- Verify important state against actual artifacts.
-- Legacy folders without state or with an embedded posting remain supported; do not bulk-migrate them.
+- The active application is the single folder supplied by the user/import. Inspect its existing files before editing and preserve user changes. Read the log for history; inspect other folders only for actual matches or an explicitly requested comparison/audit.
+- The four lane bases under `base/lanes/` (`ai-product`, `learning-content`, `design-comms`, `ip-analysis`) are the approved starting points; each shares `base/styles.css`. Copy the triaged lane with `npm run start-resume`; do not change a lane base for one job or start from an archived design. `base/index.html` is a wider content pool, not a send-ready resume. Improve a lane base only on the user's request or after a funnel review, and keep it passing `verify-layout`.
+- Keep named outputs `{Name}-{Role}-{Company}.html` and `.pdf`, with normal spaces inside components. Keep local `styles.css`, posting, analysis, optional letter and state in the same folder. Record actual relative paths. Do not rename historical applications in bulk.
+- The header location (the first contact item) takes one of the values `workspace.config.json` → `headerLocation` allows for the job's location, or `<City, Prov> (Self-relocating)` / `Relocating to <City, Prov> in <Month>` for a job elsewhere (`.private-rules.md`, Top-Third Tailoring); `verify-layout` checks it.
+- Preserve the approved Letter format, one-or-two-page choice, bundled static `Source Sans 3` TrueType typography (`base/fonts/`, enforced as `CID TrueType` with no `Type 3` fallback by `export-pdf`), 40px side padding, centered single-column header, 3-tier vertical spacing hierarchy, bold uppercase section headings with a right-extending `0.75px` hairline (no rule under the heading), single-line certifications, and lane-appropriate section order. A one-page tailored resume has equal top and bottom whitespace in the final PDF, with the top capped at the 0.73 in side margin when the page has spare room, set only through the application-local `@page resume` top margin; `export-pdf` measures and applies it (`.private-rules.md`, Entry And Header Layout). Standing wording, strict line counts and cover-letter limits live in `.private-rules.md`; do not redefine them in helper documents.
+- Do not clip overflow, hide content in print, shrink global fonts or change the agreed page target to force a pass. Use Pretext as an estimate; the exported PDF and visual inspection decide actual pagination and readability.
 
-For v2 use `imported` → `analysis-confirmed` → `resume-drafted` → `resume-exported`, followed by cover-letter stages when applicable. After analysis approval/waiver, set `decisions.analysisConfirmed: true` and `decisions.analysisConfirmation: confirmed|waived`. Record relative artifact paths under `outputs`.
+## Decisions And Checks
 
-## Non-Negotiable Invariants
+Every imported job gets a Requirement Inventory and a triage (`npm run triage -- <job-analysis.md> --update-state`) before any analysis or drafting; A/B/C jobs then get evidence cards checked with `npm run check-analysis`. The tier sets the effort: A = full tailoring and a cold read; B = targeted edits; C = light reuse in 15–25 minutes (header role, the summary lines a supported Must needs, keywords); skip = stop and say why. Every tier ends the analysis with the Reply Contract verdict and the question "Tailor the resume for this job?" unless the user already asked for tailoring. Triage scores are effort heuristics, not interview probabilities or employer ATS scores. Do not triage every discovery lead formally; the chat preview in `workflows/job-search.md` is enough until the user picks a role.
 
-- Write target resumes and cover letters in English unless requested otherwise.
-- Use only verified candidate facts. Never invent or upgrade employers, titles, dates, locations, tools, credentials, metrics, outcomes, seniority, work authorization, or application status.
-- Mark unsupported requirements as risks and ask for missing evidence when it could change the strategy.
-- Update durable facts only through the evidence-confirmation rules in the active phase.
-- Copy base HTML/CSS into the application folder and edit only local copies.
-- Keep job-specific artifacts in the matching folder and temporary browser text under ignored workspace `tmp/`.
-- The public starter defaults to one-page A4. Respect a recorded custom template or page target.
-- Rebuild visual references as semantic HTML/CSS with selectable text and real links.
-- Explain ATS risk before adopting columns, icon-only labels, layout tables, charts, skill bars, portraits, QR codes, image text, or heavy absolute positioning.
-- Use Pretext for layout and wrapping only, not factual or ATS reasoning.
+Confirmation gates: the verdict-and-tailoring question after analysis (skipped when the user already asked for tailoring), and cover-letter Markdown before letter HTML/PDF. Honor an explicit waiver or an already recorded confirmation. A duplicate-history match is a conditional stop/continue decision, not a routine gate. Section plans, compare previews and routine validation are not extra gates.
 
-## Job Source Rule
+For v3 folders use `imported` → (`analysis-confirmed` for Tier A) → `resume-drafted` → `resume-exported`. v1/v2 folders keep their `analysisScoring` and `check-priority` flow. State is an index, not proof.
 
-Automated search results are discovery leads, not verified evidence. Keep searches personal and low-volume, then route a selected result through the visible-source rule below.
+## Final Quality And Handoff
 
-For every HTTP/HTTPS job URL:
-
-1. Open it in the in-app browser and capture the main visible posting.
-2. Remove navigation, login prompts, recommendations, ads, and footers.
-3. Import the original URL with `--browser-text FILE`.
-4. If capture is incomplete, request pasted/attached visible text and still use `--browser-text`.
-
-Do not use URL-only import. Local or pasted text may be imported directly when no URL is involved.
-
-## Historical Application Preflight
-
-Run the read-only history check before fit/ATS analysis. New imports record it automatically; for an existing folder run `npm run check-history -- "applications/{folder}"`.
-
-- No match: continue with `userDecision: not-required`.
-- Any URL, company-role, or same-company similar-role match: show the prior record and require an explicit `stop` or `continue` decision.
-- Never update the log, prior status, or historical files during this check.
-
-## Token-Efficient Fact Routing
-
-- Start with `master/master-resume.md` and `master/master-data/00-index.md`.
-- Search relevant headings, keywords, aliases, and source anchors before opening detail modules.
-- Open one or two routed modules; expand only for a distinct high-priority evidence gap.
-- Do not load the entire evidence map, long case study, reflective report, or detailed career narrative by default.
-- Record source file and heading anchors rather than copying long fact passages.
-
-## Confirmation Gates
-
-Exactly two gates are mandatory unless explicitly waived:
-
-1. Confirm `job-analysis.md` before creating/editing the target resume.
-2. Confirm `cover-letter.md` before rendering its HTML/PDF.
-
-The resume modification plan is recorded, not separately confirmed. Compare is an optional non-blocking preference. Update the application log only from an explicit tracking request or supplied status; never infer `Submitted`.
-
-## Analysis And Writing
-
-Analysis covers job facts, requirement priority, fit, gaps, ATS terms, verified evidence anchors, placement, title integrity, template/page target, layout budget, writing strategy, and known output preferences. Keep the full posting out of `job-analysis.md`.
-
-Preserve formal employers, roles, dates, and locations. A truthful headline may bridge to the target role but must not rewrite history.
-
-Resume writing standards:
-
-- Treat the resume as a credibility summary, not a full case study.
-- Summary is usually 28–40 words across one or two concise sentences.
-- Each project/experience bullet combines a contribution with context, problem, value, scale, or relevance.
-- Central evidence may render in two to three lines; ordinary bullets should fit two; none may exceed three.
-- Use supported ATS terms naturally; never keyword-stuff or convert unsupported preferences into claims.
-
-## Finalization
-
-The final resume must pass ATS coverage, layout verification, PDF export, and actual page-count validation for the declared target.
-
-When content overflows:
-
-1. Fix invalid or overlong bullets.
-2. If the default centered header materially causes overflow, apply the application-local compact split header from `templates/header-style-options.md`.
-3. Shorten near-wrap text and move compact supported terms to Skills.
-4. Merge or remove the weakest evidence.
-5. Only then use allowed application-local gap adjustments.
-6. Rerun ATS/layout after content changes and recheck PDF pages.
-
-After the page fits, inspect the exported PDF for obvious bottom-heavy imbalance. Adjust application-local top spacing only when needed, without clipping or changing the page box, then revalidate.
-
-Never reduce side padding/global font size, clip content, hide print content, fix section heights, or silently change the page target.
-
-## Cover Letter And Log
-
-- Default cover letter: one A4 page, exactly three short body paragraphs, 220–300 body words.
-- Use another format only when explicitly required and pass matching renderer/layout options.
-- Choose one unanswered hiring question, use one primary proof point, and require candidate-specific details plus real judgment or work preference.
-- Link the three paragraphs as role connection -> proof -> role value/close, using a candidate-owned opening and evidence-backed voice.
-- When `$humanizer` is installed, apply `templates/humanizer-resume-guardrails.md` after the evidence draft and review its diff.
-- Preserve application-log manual edits and validate an existing hash before an authorized change.
-
-## Required Delivery
-
-Report analysis, target HTML/CSS, ATS report, layout result, resume PDF/page count, compare status, cover-letter outputs when applicable, application-log status, rewrite focus, and remaining factual risks. Do not report an unrequested optional artifact as an error.
+- Each experience bullet must express a specific contribution, recipient/context, and supported value relevant to a mapped hiring purpose, and must have a row with a specific reader takeaway in the Entry And Bullet Plan. The bullets of one entry, read in order, must build one entry claim: a lead first (main contribution and scope), then bullets that each build on an earlier one (`templates/evidence-analysis.md` §4.2). Task lists, tools and counts alone do not pass. Check the link before and after layout compression under `workflows/resume-finalize.md`; never invent an outcome to make a bullet sound stronger.
+- Apply the humanizer skill (`/humanizer` in Claude, `$humanizer` in Codex) under `templates/humanizer-resume-guardrails.md` to candidate-authored prose, including qualification sentences. Recheck facts and keywords after content edits.
+- **Cover letters: the humanizer skill is invoked for every letter after it is written and before it is rendered or exported, without exception.** Record the pass with `npm run humanizer-gate -- stamp`; any later edit needs a new invocation and a new stamp; `npm run cover-letter` and `npm run export-pdf` refuse a letter without a matching record (`workflows/cover-letter.md`, Mandatory Humanizer Gate).
+- The local ATS tool checks visible keyword coverage only. In full mode every reviewed, supported Must Use term must appear naturally; Should Use terms are suggestions. Unsupported claims always block. Reduced tailoring keeps its documented visibility risks.
+- Tier A resumes get a cold read (`templates/cold-read.md`): a fresh reader reports what the page communicates, and mismatches with the plan are fixed; it has no score and does not block export. Preserve the last approved PDF until a new export passes.
+- Confirm actual PDF page count, readable/selectable text, contact links, correct employer/title, top and bottom whitespace on a one-page resume that are equal or have the top at the side-margin cap, and absence of draft placeholders. Strict line counts require final rendered inspection as well as the automated upper-bound checks.
+- Report the recommendation, actual deliverables, important gaps and verification status concisely. Put detailed audit data in the application analysis, not a repeated long chat checklist.
+- Generating files is not applying. Update the log only on an explicit tracking request or supplied status; never infer Submitted. Do not send applications, emails or messages without an explicit instruction. Use `workflows/follow-up-review.md` to connect outcomes to the next search decision.

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_LOG = path.join(ROOT, "application-log.md");
+const ANALYSIS_RECORDS_DIR = "analysis-only-records";
+const JOB_ID_PARAMS = new Set(["cid", "jobid", "job_id", "gh_jid", "currentjobid", "reqid", "requisitionid", "id"]);
 const HISTORY_VERSION = 1;
 const MATCH_PRIORITY = Object.freeze({
   none: 0,
@@ -23,6 +25,7 @@ function parseArgs(argv) {
     url: "",
     date: "",
     logPath: DEFAULT_LOG,
+    applicationsDir: "",
     json: false,
     help: false,
   };
@@ -41,6 +44,8 @@ function parseArgs(argv) {
     else if (arg === "--date") args.date = argv[++index] || "";
     else if (arg.startsWith("--log=")) args.logPath = path.resolve(ROOT, arg.slice("--log=".length));
     else if (arg === "--log") args.logPath = path.resolve(ROOT, argv[++index] || "");
+    else if (arg.startsWith("--applications=")) args.applicationsDir = path.resolve(ROOT, arg.slice("--applications=".length));
+    else if (arg === "--applications") args.applicationsDir = path.resolve(ROOT, argv[++index] || "");
     else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
     else if (!args.target) args.target = arg;
     else throw new Error(`Unexpected argument: ${arg}`);
@@ -63,12 +68,17 @@ Options:
   --url URL        Override or provide the current job URL.
   --date DATE      Check date in YYYY-MM-DD format. Defaults to today's local date.
   --log FILE       Application log path. Defaults to application-log.md.
+  --applications DIR
+                   Analysed-folder root. Defaults to applications/ next to the log.
   --json           Emit only stable JSON.
   --help           Show this help.
 
+Prior records come from the log (submitted) and from analysed application folders
+and applications/analysis-only-records/ that the log does not already cover.
+
 This command is read-only. It never edits application-log.md, historical application
 folders, the current application folder, or workflow-state.json. A match must be
-recorded in job-analysis.md and resolved before analysis continues.
+recorded in job-analysis.md and resolved before application-priority validation.
 `);
 }
 
@@ -77,22 +87,31 @@ async function resolveTarget(target) {
   const absolute = path.resolve(ROOT, target);
   const info = await stat(absolute);
   const directory = info.isDirectory() ? absolute : path.dirname(absolute);
-  const statePath = path.join(directory, "workflow-state.json");
+  const analysisPath = info.isDirectory() ? path.join(directory, "job-analysis.md") : absolute;
+  return { ...(await readJobIdentity(directory, analysisPath)), folder: directory };
+}
 
+// Company, role, source and date of one analysed job: workflow-state.json first, then job-analysis.md.
+async function readJobIdentity(directory, analysisPath = path.join(directory, "job-analysis.md")) {
   try {
-    const state = JSON.parse(await readFile(statePath, "utf8"));
+    const state = JSON.parse(await readFile(path.join(directory, "workflow-state.json"), "utf8"));
     return {
       company: state.job?.company || "",
       role: state.job?.role || "",
       currentSource: state.job?.source || "",
       checkedAt: state.applicationDate || "",
+      stage: state.stage || "",
+      tier: state.triage?.tier || "",
     };
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
 
-  const analysisPath = info.isDirectory() ? path.join(directory, "job-analysis.md") : absolute;
   const markdown = await readFile(analysisPath, "utf8");
+  return identityFromMarkdown(markdown);
+}
+
+function identityFromMarkdown(markdown) {
   return {
     company: markdownValue(markdown, "Company"),
     role: markdownValue(markdown, "Job title") || markdownValue(markdown, "Role"),
@@ -101,6 +120,8 @@ async function resolveTarget(target) {
       markdownValue(markdown, "Original job link") ||
       markdownValue(markdown, "Original source URL"),
     checkedAt: markdownValue(markdown, "Captured date") || markdownValue(markdown, "Application date"),
+    stage: "",
+    tier: "",
   };
 }
 
@@ -111,6 +132,8 @@ function markdownValue(markdown, label) {
 
 async function checkApplicationHistory({
   logPath = DEFAULT_LOG,
+  applicationsDir = path.join(path.dirname(logPath), "applications"),
+  excludeFolder = "",
   company = "",
   role = "",
   currentSource = "",
@@ -154,9 +177,12 @@ async function checkApplicationHistory({
   }
 
   const rows = parseApplicationLog(markdown);
-  const matches = rows
-    .map((row) => classifyMatch(base, row))
-    .filter(Boolean)
+  const logMatches = rows.map((row) => classifyMatch(base, row)).filter(Boolean);
+  const folderMatches = (await readAnalysedRecords(applicationsDir, excludeFolder))
+    .filter((record) => !loggedElsewhere(record, rows))
+    .map((record) => classifyFolderMatch(base, record))
+    .filter(Boolean);
+  const matches = [...logMatches, ...folderMatches]
     .sort((left, right) => {
       const typeDelta = MATCH_PRIORITY[right.matchType] - MATCH_PRIORITY[left.matchType];
       return typeDelta || String(right.applicationDate).localeCompare(String(left.applicationDate));
@@ -175,11 +201,10 @@ async function checkApplicationHistory({
 
 function parseApplicationLog(markdown) {
   const lines = markdown.split(/\r?\n/);
-  const headerIndex = lines.findIndex((line) => {
-    if (!/^\s*\|/.test(line)) return false;
-    const headers = splitMarkdownRow(line);
-    return headers.includes("Company") && headers.includes("Role");
-  });
+  let headerIndex = lines.findIndex((line) => /^\s*\|\s*ID\s*\|.*(?:Application Date|Job URL)/i.test(line));
+  if (headerIndex < 0) {
+    headerIndex = lines.findIndex((line) => /^\s*\|\s*ID\s*\|/i.test(line));
+  }
   if (headerIndex < 0) return [];
 
   const headers = splitMarkdownRow(lines[headerIndex]);
@@ -219,9 +244,11 @@ function splitMarkdownRow(line) {
 function classifyMatch(current, row) {
   const rowCompany = row.Company || "";
   const rowRole = row.Role || "";
-  const rowUrl = row["Job URL"] || row.URL || "";
-  const exactUrl = current.currentSource && rowUrl && canonicalUrl(current.currentSource) === canonicalUrl(rowUrl);
+  const rowUrl = row["Job URL"] || "";
   const sameCompany = companyMatches(current.company, rowCompany);
+  const sameUrl = current.currentSource && rowUrl && canonicalUrl(current.currentSource) === canonicalUrl(rowUrl);
+  // A shared listing page (no job ID in the URL) only counts together with the company.
+  const exactUrl = sameUrl && (identifiesJob(rowUrl) || sameCompany || unknownCompany(current.company) || unknownCompany(rowCompany));
   const roleScore = tokenSimilarity(current.role, rowRole);
   const exactRole = normalizeName(current.role) === normalizeName(rowRole);
 
@@ -233,14 +260,94 @@ function classifyMatch(current, row) {
 
   return {
     matchType,
-    applicationDate: row["Application Date"] || row.Date || "",
+    source: "log",
+    applicationDate: row["Application Date"] || "",
     company: rowCompany,
     role: rowRole,
-    status: row["Application Status"] || row.Status || "",
+    status: row["Application Status"] || "",
     result: row.Result || "",
     jobUrl: rowUrl,
-    resumePdf: row["Resume PDF"] || row["Application Folder"] || "",
+    resumePdf: row["Resume PDF"] || "",
   };
+}
+
+// Analysed jobs that may never reach the log: application folders and analysis-only records.
+async function readAnalysedRecords(applicationsDir, excludeFolder = "") {
+  if (!applicationsDir) return [];
+  let entries;
+  try {
+    entries = await readdir(applicationsDir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+    throw error;
+  }
+
+  const excluded = excludeFolder ? path.resolve(excludeFolder) : "";
+  const records = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const directory = path.join(applicationsDir, entry.name);
+    if (directory === excluded) continue;
+
+    if (entry.name === ANALYSIS_RECORDS_DIR) {
+      for (const file of await readdir(directory)) {
+        if (!file.endsWith(".md")) continue;
+        const identity = identityFromMarkdown(await readFile(path.join(directory, file), "utf8"));
+        records.push({ ...identity, folder: path.join(directory, file), name: file.replace(/\.md$/, ""), kind: "analysis-record" });
+      }
+      continue;
+    }
+
+    let identity;
+    try {
+      identity = await readJobIdentity(directory);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    const pdfs = (await readdir(directory)).filter((file) => file.endsWith(".pdf") && !/cover-letter/i.test(file));
+    records.push({ ...identity, folder: directory, name: entry.name, kind: "folder", resumePdf: pdfs[0] || "" });
+  }
+  return records;
+}
+
+// A folder the log already links (resume path) is reported through its log row only.
+function loggedElsewhere(record, rows) {
+  return rows.some((row) => {
+    const resume = String(row["Resume PDF"] || "");
+    return record.kind === "folder" && resume.includes(`/${record.name}/`);
+  });
+}
+
+function classifyFolderMatch(current, record) {
+  const match = classifyMatch(current, {
+    Company: record.company,
+    Role: record.role,
+    "Job URL": record.currentSource,
+  });
+  if (!match) return null;
+
+  const date = record.checkedAt || record.name.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "";
+  const detail = [record.stage && `stage ${record.stage}`, record.tier && `Tier ${record.tier}`].filter(Boolean).join(", ");
+  const relativeFolder = path.relative(ROOT, record.folder);
+  return {
+    ...match,
+    source: record.kind,
+    applicationDate: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "",
+    status: `Analysed${detail ? ` (${detail})` : ""}; not in application log`,
+    resumePdf: record.resumePdf ? path.join(relativeFolder, record.resumePdf) : "",
+    folder: relativeFolder,
+  };
+}
+
+function identifiesJob(value) {
+  const canonical = canonicalUrl(value);
+  return canonical.includes("?") || /\d{5,}|[0-9a-f]{8}-[0-9a-f]{4}/i.test(canonical);
+}
+
+function unknownCompany(value) {
+  const normalized = normalizeName(value);
+  return !normalized || normalized === "not extracted" || normalized.startsWith("unknown");
 }
 
 function companyMatches(left, right) {
@@ -281,12 +388,24 @@ function normalizeName(value) {
 function canonicalUrl(value) {
   try {
     const url = new URL(String(value).trim());
-    url.hash = "";
-    url.search = "";
-    return `${url.hostname.toLowerCase()}${url.pathname.replace(/\/+$/, "")}`;
+    const hostname = url.hostname.toLowerCase();
+    const indeedJobKey = /(^|\.)indeed\./.test(hostname) ? url.searchParams.get("jk") || url.searchParams.get("vjk") : "";
+    if (indeedJobKey) return `${hostname}/viewjob?jk=${indeedJobKey.toLowerCase()}`;
+    // Keep query parameters that identify the job (ADP cid/jobId, Greenhouse gh_jid, ...); drop tracking.
+    const jobKeys = [...url.searchParams.keys()]
+      .filter((key) => JOB_ID_PARAMS.has(key.toLowerCase()))
+      .sort()
+      .map((key) => `${key.toLowerCase()}=${url.searchParams.get(key).toLowerCase()}`);
+    const query = jobKeys.length ? `?${jobKeys.join("&")}` : "";
+    return `${hostname}${url.pathname.replace(/\/+$/, "")}${query}`;
   } catch {
     return String(value || "").trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
   }
+}
+
+function formatMatch(match) {
+  const where = match.folder || match.resumePdf || "no resume path";
+  return `- ${match.applicationDate || "Unknown date"} | ${match.company} | ${match.role} | ${match.status || "Unknown status"} | ${match.matchType} | ${where}`;
 }
 
 function localDate() {
@@ -317,6 +436,8 @@ async function main() {
     const target = await resolveTarget(args.target);
     const result = await checkApplicationHistory({
       logPath: args.logPath,
+      ...(args.applicationsDir ? { applicationsDir: args.applicationsDir } : {}),
+      excludeFolder: target.folder || "",
       company: args.company || target.company,
       role: args.role || target.role,
       currentSource: args.url || target.currentSource,
@@ -332,7 +453,7 @@ async function main() {
     } else {
       console.log(`Historical application match found: ${result.company} — ${result.role}.`);
       for (const match of result.matches) {
-        console.log(`- ${match.applicationDate || "Unknown date"} | ${match.company} | ${match.role} | ${match.status || "Unknown status"} | ${match.matchType}`);
+        console.log(formatMatch(match));
       }
       console.log("Stop before job analysis. Ask the user whether to stop or continue, then record the decision in the history-check block.");
     }
@@ -351,6 +472,7 @@ export {
   HISTORY_VERSION,
   checkApplicationHistory,
   companyMatches,
+  formatMatch,
   parseApplicationLog,
   tokenSimilarity,
 };

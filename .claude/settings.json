@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --prefix starter-workspace run:*)",
+      "Bash(npm run:*)",
+      "Bash(pdfinfo:*)",
+      "Bash(pdftoppm:*)",
+      "Bash(shasum:*)"
+    ]
+  }
+}

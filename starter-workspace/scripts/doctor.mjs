@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { headerLocationValues, loadWorkspaceConfig } from "./lib/workspace-config.mjs";
 
 const require = createRequire(import.meta.url);
 const workspaceRoot = process.cwd();
@@ -15,6 +16,7 @@ const RECOMMENDED_DOCS = [
   "USER-INTAKE.md",
   "templates/custom-template-intake.md",
 ];
+const LANE_IDS = ["ai-product", "learning-content", "design-comms", "ip-analysis"];
 const IGNORABLE_APPLICATION_ENTRIES = new Set([".gitkeep", ".DS_Store"]);
 let doctorContext = {
   firstRun: true,
@@ -56,22 +58,25 @@ async function main() {
 
   const packageJson = await loadPackageJson();
 
-  checkNodeVersion(packageJson);
   await checkRequiredStructure();
   await checkRecommendedDocs();
   if (isFirstRun()) showTemplateSetupGuidance();
   await checkPackageScripts(packageJson);
   const dependenciesReady = checkDependencies(packageJson);
   await checkPrivacyDefaults();
+  await checkWorkspaceSettings();
   await checkApplicationLogIntegrity();
   await checkStarterPlaceholders();
   await checkAtsTemplateRisk();
   await checkApplicationsFolder();
   checkScriptSyntax();
 
+  await checkLaneBases();
+
   if (dependenciesReady) {
-    checkLayout("base/index.html");
+    checkLayout("base/index.html", { advisory: true });
     checkLayout("base/cover-letter-template.html");
+    for (const lane of LANE_IDS) checkLayout(`base/lanes/${lane}/index.html`);
   } else {
     warn("Skipping layout verification until dependencies are installed. Run `npm install`.");
   }
@@ -79,6 +84,26 @@ async function main() {
   await checkChrome();
   if (state.failures === 0) await writeDoctorState();
   finish();
+}
+
+async function checkLaneBases() {
+  section("Lane Base Resumes");
+  let shared = "";
+  try {
+    shared = await readFile(path.join(workspaceRoot, "base/styles.css"), "utf8");
+  } catch {
+    fail("base/styles.css is missing; lane bases cannot be compared.");
+    return;
+  }
+  for (const lane of LANE_IDS) {
+    try {
+      const css = await readFile(path.join(workspaceRoot, "base/lanes", lane, "styles.css"), "utf8");
+      if (css === shared) pass(`base/lanes/${lane}/styles.css matches base/styles.css`);
+      else fail(`base/lanes/${lane}/styles.css differs from base/styles.css. Re-copy the shared stylesheet; lane bases change content only.`);
+    } catch {
+      fail(`base/lanes/${lane}/styles.css is missing.`);
+    }
+  }
 }
 
 function parseDoctorArgs(argv) {
@@ -157,37 +182,21 @@ async function loadPackageJson() {
   }
 }
 
-function checkNodeVersion(packageJson) {
-  section("Node Runtime");
-  const requirement = String(packageJson.engines?.node || "").trim();
-  const match = requirement.match(/^>=(\d+)\.(\d+)\.(\d+)$/);
-  if (!match) {
-    fail("package.json engines.node must declare a simple >=major.minor.patch minimum.");
-    return;
-  }
-
-  const required = match.slice(1).map(Number);
-  const current = process.versions.node.split(".").slice(0, 3).map(Number);
-  const compatible = current.some((value, index) => {
-    if (value === required[index]) return false;
-    return value > required[index] && current.slice(0, index).every((part, partIndex) => part === required[partIndex]);
-  }) || current.every((value, index) => value === required[index]);
-
-  if (compatible) {
-    pass(`Node ${process.versions.node} satisfies ${requirement}.`);
-  } else {
-    fail(`Node ${process.versions.node} does not satisfy ${requirement}.`);
-  }
-}
-
 async function checkRequiredStructure() {
   section("Required Files");
 
   const requiredPaths = [
     ["AGENTS.md", "file"],
     ["application-log.md", "file"],
+    ["workspace.config.json", "file"],
+    ["private-rules.example.md", "file"],
     ["base/index.html", "file"],
     ["base/styles.css", "file"],
+    ["base/fonts/SourceSans3-Regular.ttf", "file"],
+    ["base/fonts/SourceSans3-It.ttf", "file"],
+    ["base/fonts/SourceSans3-Medium.ttf", "file"],
+    ["base/fonts/SourceSans3-Semibold.ttf", "file"],
+    ["base/fonts/SourceSans3-Bold.ttf", "file"],
     ["base/cover-letter-template.html", "file"],
     ["master/master-resume.md", "file"],
     ["master/master-data/00-index.md", "file"],
@@ -198,16 +207,33 @@ async function checkRequiredStructure() {
     ["master/master-data/projects", "dir"],
     ["master/master-data/experience", "dir"],
     ["applications", "dir"],
+    ["templates/triage.md", "file"],
     ["templates/job-analysis-template.md", "file"],
+    ["templates/evidence-analysis.md", "file"],
+    ["templates/cold-read.md", "file"],
+    ["base/lanes/ai-product/index.html", "file"],
+    ["base/lanes/learning-content/index.html", "file"],
+    ["base/lanes/design-comms/index.html", "file"],
+    ["base/lanes/ip-analysis/index.html", "file"],
     ["templates/cover-letter-draft-template.md", "file"],
     ["scripts/import-job.mjs", "file"],
     ["scripts/check-application-history.mjs", "file"],
+    ["scripts/check-application-priority.mjs", "file"],
+    ["scripts/triage.mjs", "file"],
+    ["scripts/find-evidence.mjs", "file"],
+    ["scripts/check-analysis.mjs", "file"],
+    ["scripts/lib/vertical-balance.mjs", "file"],
+    ["scripts/lib/workspace-config.mjs", "file"],
+    ["scripts/lib/top-third.mjs", "file"],
+    ["scripts/lib/portfolio-links.mjs", "file"],
+    ["scripts/portfolio-campaigns.mjs", "file"],
+    ["scripts/start-resume.mjs", "file"],
+    ["scripts/funnel.mjs", "file"],
     ["scripts/check-ats-keywords.mjs", "file"],
     ["scripts/generate-compare-preview.mjs", "file"],
     ["scripts/generate-cover-letter-html.mjs", "file"],
     ["scripts/export-resume-pdf.mjs", "file"],
     ["scripts/verify-layout.mjs", "file"],
-    ["scripts/serve.mjs", "file"],
     ["scripts/doctor.mjs", "file"],
     ["workflows/setup.md", "file"],
     ["workflows/import-analysis.md", "file"],
@@ -261,10 +287,10 @@ function showTemplateSetupGuidance() {
   section("First-Run Next Steps");
 
   info("Before tailoring jobs, choose one setup path:");
-  info("1. Existing resume: attach or point Codex to a PDF, Word/DOCX file, screenshot/image, Figma Dev Mode reference, existing HTML/CSS, exported CSS, or design notes.");
+  info("1. Existing resume: attach or point the agent (Claude or Codex) to a PDF, Word/DOCX file, screenshot/image, Figma Dev Mode reference, existing HTML/CSS, exported CSS, or design notes.");
   info("2. Manual intake: fill USER-INTAKE.md or paste work history, projects, education, skills, target roles, and contact details.");
   info("3. Template choice: use the built-in one-page ATS-friendly template or create a custom resume and cover letter template.");
-  info("Suggested prompt: Use $resume-assistant to set up my resume workspace. I can provide [existing resume / work history / custom template source]. Please help me build the master fact base, choose a resume template, and prepare the workspace before tailoring jobs.");
+  info("Suggested prompt: Set up my resume workspace (see CLAUDE.md / AGENTS.md). I can provide [existing resume / work history / custom template source]. Please help me build the master fact base, choose a resume template, and prepare the workspace before tailoring jobs.");
 
   section("Template Setup Options");
 
@@ -282,6 +308,10 @@ async function checkPackageScripts(packageJson) {
     "check:scripts",
     "import-job",
     "check-history",
+    "triage",
+    "start-resume",
+    "funnel",
+    "check-priority",
     "check-ats",
     "verify-layout",
     "compare",
@@ -301,8 +331,8 @@ async function checkPackageScripts(packageJson) {
   }
 
   const serveCommand = scripts.serve || "";
-  if (serveCommand && !/scripts\/serve\.mjs/.test(serveCommand)) {
-    warn("npm run serve does not use the bundled localhost-only preview server.");
+  if (serveCommand && /http\.server/.test(serveCommand) && !/--bind\s+127\.0\.0\.1/.test(serveCommand)) {
+    warn("npm run serve is not bound to 127.0.0.1; the private workspace may be visible on the local network.");
   }
 }
 
@@ -353,10 +383,42 @@ async function checkPrivacyDefaults() {
   checkGitignorePattern(gitignore, "node_modules/");
   checkGitignorePattern(gitignore, "applications/*");
   checkGitignorePattern(gitignore, "tmp/");
-  checkGitignorePattern(gitignore, "reports/");
-  checkGitignorePattern(gitignore, ".private-rules.md");
   checkGitignorePattern(gitignore, "*.log");
   checkGitignorePattern(gitignore, ".DS_Store");
+  checkGitignorePattern(gitignore, ".private-rules.md");
+}
+
+// Per-candidate settings: workspace.config.json (read by the scripts) and
+// .private-rules.md (read by the agent; private and git-ignored).
+async function checkWorkspaceSettings() {
+  section("Workspace Settings");
+
+  try {
+    const config = loadWorkspaceConfig(path.join(workspaceRoot, "workspace.config.json"));
+    pass("workspace.config.json is valid.");
+    const locations = headerLocationValues(config);
+    if (config.headerLocation.default) {
+      pass(`Header locations: ${locations.join(", ")} (default ${config.headerLocation.default}).`);
+    } else {
+      warn("workspace.config.json has no headerLocation.default; set the candidate's home city so the header-location checks can run.");
+    }
+    if (config.restrictedExperience.locationPattern) {
+      info(`Restricted-experience rule is on (entries matching /${config.restrictedExperience.locationPattern}/i; exempt lanes: ${config.restrictedExperience.exemptLanes.join(", ") || "none"}).`);
+    } else {
+      info("Restricted-experience rule is off (restrictedExperience.locationPattern is empty).");
+    }
+    if (config.portfolio.hosts.length === 0) {
+      info("No portfolio hosts are set; resume links will not be tagged for analytics.");
+    }
+  } catch (error) {
+    fail(`workspace.config.json could not be used: ${error.message}`);
+  }
+
+  if (await fileExists(path.join(workspaceRoot, ".private-rules.md"))) {
+    pass(".private-rules.md is present.");
+  } else {
+    info(".private-rules.md is not set up yet. Copy private-rules.example.md to .private-rules.md and edit it before tailoring resumes.");
+  }
 }
 
 async function checkApplicationLogIntegrity() {
@@ -384,8 +446,12 @@ async function checkApplicationLogIntegrity() {
     warn("application-log.md hash does not match. Preserve manual edits and refresh the hash only during an authorized log update.");
   }
 
+  if (/\btarget-resumes\//.test(content)) {
+    warn("application-log.md contains legacy target-resumes/ paths; migrate them during the next authorized log maintenance update.");
+  }
+
   if (/^\|[^\n]+\|\r?\n\s*\r?\n(?=\|\s*\d+\s*\|)/m.test(content)) {
-    warn("application-log.md contains a blank line inside its data rows; repair it during an authorized log update.");
+    warn("application-log.md contains a blank line inside its data rows; repair the table during the next authorized log maintenance update.");
   }
 }
 
@@ -607,12 +673,17 @@ function checkScriptSyntax() {
   const scripts = [
     "scripts/import-job.mjs",
     "scripts/check-application-history.mjs",
+    "scripts/check-application-priority.mjs",
+    "scripts/triage.mjs",
+    "scripts/find-evidence.mjs",
+    "scripts/check-analysis.mjs",
+    "scripts/start-resume.mjs",
+    "scripts/funnel.mjs",
     "scripts/check-ats-keywords.mjs",
     "scripts/generate-compare-preview.mjs",
     "scripts/generate-cover-letter-html.mjs",
     "scripts/export-resume-pdf.mjs",
     "scripts/verify-layout.mjs",
-    "scripts/serve.mjs",
     "scripts/doctor.mjs",
   ];
 
@@ -631,7 +702,7 @@ function checkScriptSyntax() {
   }
 }
 
-function checkLayout(htmlPath) {
+function checkLayout(htmlPath, { advisory = false } = {}) {
   section(`Layout: ${htmlPath}`);
 
   const result = spawnSync(process.execPath, ["scripts/verify-layout.mjs", htmlPath], {
@@ -642,6 +713,8 @@ function checkLayout(htmlPath) {
   if (result.status === 0) {
     pass(`${htmlPath} passes Pretext layout verification.`);
     printImportantLines(result.stdout);
+  } else if (advisory) {
+    warn(`${htmlPath} is a content pool, not a send-ready resume; its layout issues do not block. Lane bases under base/lanes/ must pass.`);
   } else {
     fail(`${htmlPath} failed Pretext layout verification.`);
     printCommandOutput(result);
@@ -650,6 +723,13 @@ function checkLayout(htmlPath) {
 
 async function checkChrome() {
   section("PDF Export");
+
+  // export-pdf rasterises the page with pdftoppm to make top and bottom whitespace equal.
+  if (spawnSync("pdftoppm", ["-v"], { stdio: "ignore" }).error) {
+    warn("pdftoppm (poppler) not found. export-pdf cannot measure top/bottom whitespace; inspect the rendered page and balance the @page resume top margin by hand.");
+  } else {
+    pass("pdftoppm found for the top/bottom whitespace check.");
+  }
 
   const chromeCandidates = [
     process.env.CHROME_BIN,

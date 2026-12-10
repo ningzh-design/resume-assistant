@@ -1,17 +1,17 @@
-# Avery Example
-
-avery@example.test
+# Casey Example
+Vancouver, BC, Canada
+casey@example.ca | +1 (604) 555-0199
+casey.example | linkedin.com/in/casey-example
 
 Dear Hiring Team,
 
-The first synthetic paragraph introduces a fixture-only application.
+The opening paragraph introduces a concise and relevant reason for applying.
 
-The second synthetic paragraph supplies fictional evidence.
+The second paragraph provides one verified example of useful design work.
 
-The third synthetic paragraph offers fictional team value.
+The third paragraph explains a differentiating background and practical team value.
 
-The fourth synthetic paragraph deliberately violates the default structure.
+This fourth paragraph deliberately violates the required three-paragraph structure.
 
 Sincerely,
-
-Avery Example
+Casey Example
