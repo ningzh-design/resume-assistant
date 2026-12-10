@@ -1,0 +1,24 @@
+{
+  "headerLocation": {
+    "default": "Vancouver, BC",
+    "areas": [
+      { "value": "Vancouver, BC", "places": ["vancouver", "kitsilano"] },
+      { "value": "Burnaby, BC", "places": ["burnaby", "richmond", "surrey", "north vancouver", "metro vancouver"] }
+    ]
+  },
+  "restrictedExperience": {
+    "locationPattern": "\\bPortugal\\b",
+    "exemptLanes": ["ip-analysis"]
+  },
+  "portfolio": {
+    "hosts": ["alexmorgan.example", "www.alexmorgan.example"],
+    "projectHosts": {
+      "tidepool.example": "tidepool-site",
+      "www.captionstudio.example": "caption-studio-site",
+      "captionstudio.example": "caption-studio-site"
+    }
+  },
+  "mail": {
+    "accounts": []
+  }
+}

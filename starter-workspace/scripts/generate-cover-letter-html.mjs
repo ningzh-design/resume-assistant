@@ -11,29 +11,26 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { extractResumeText } from "./check-ats-keywords.mjs";
+import { assertHumanizerGate } from "./lib/humanizer-gate.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_TEMPLATE_PATH = path.join(
-  ROOT,
-  "base",
-  "cover-letter-template.html",
-);
-const DEFAULT_MIN_WORDS = 220;
-const DEFAULT_MAX_WORDS = 300;
+const DEFAULT_TEMPLATE_PATH = path.join(ROOT, "base", "cover-letter-template.html");
+const DEFAULT_MIN_WORDS = 160;
+const DEFAULT_MAX_WORDS = 260;
+const OVERLAP_PHRASE_WORDS = 5;
+const OVERLAP_STOPWORDS = new Set([
+  "a", "an", "and", "as", "at", "by", "for", "from", "i", "in", "into", "is",
+  "it", "my", "of", "on", "or", "so", "that", "the", "their", "them", "this",
+  "to", "was", "we", "were", "with", "your", "you", "our", "me", "be", "are",
+]);
+const OVERLAP_IGNORED_SECTIONS = /^(?:header|education|certifications?|education and certifications?)$/i;
 const DEFAULT_PARAGRAPHS = 3;
 const REQUIRED_TEMPLATE_PLACEHOLDERS = [
   "DOCUMENT_TITLE",
   "STYLES_HREF",
   "NAME",
-  "CONTACT_LINES",
-  "ROLE",
-  "COMPANY",
-  "SALUTATION",
-  "BODY_PARAGRAPHS",
-  "SIGNOFF",
-];
-const OPTIONAL_TEMPLATE_PLACEHOLDERS = [
   "EMAIL",
   "EMAIL_HREF",
   "PORTFOLIO",
@@ -42,12 +39,24 @@ const OPTIONAL_TEMPLATE_PLACEHOLDERS = [
   "LINKEDIN_HREF",
   "PHONE",
   "LOCATION",
+  "ROLE",
+  "COMPANY",
+  "SALUTATION",
+  "BODY_PARAGRAPHS",
+  "SIGNOFF",
 ];
 
-main().catch((error) => {
-  console.error(`Cover letter HTML generation failed: ${error.message}`);
-  process.exit(1);
-});
+if (isDirectExecution()) {
+  main().catch((error) => {
+    console.error(`Cover letter HTML generation failed: ${error.message}`);
+    process.exit(1);
+  });
+}
+
+function isDirectExecution() {
+  if (!process.argv[1]) return false;
+  return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+}
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
@@ -64,17 +73,16 @@ async function main() {
     args.outputPath || defaultOutputPath(inputPath),
   );
   const templatePath = path.resolve(args.templatePath || DEFAULT_TEMPLATE_PATH);
-  const statePath = path.join(path.dirname(inputPath), "workflow-state.json");
 
   await assertFile(inputPath, "Cover letter Markdown");
   await assertFile(templatePath, "Cover letter HTML template");
-  const workflowState = await readOptionalWorkflowState(statePath);
   await assertDistinctOutputPath(outputPath, [
     { filePath: inputPath, label: "Markdown input" },
     { filePath: templatePath, label: "HTML template" },
-    { filePath: statePath, label: "workflow state" },
   ]);
-  assertCoverLetterConfirmation(workflowState, statePath);
+  // Mandatory Humanizer pass: no render without a recorded pass
+  // for the current text. Enforced for letters in an application folder; no skip flag.
+  await assertHumanizerGate(inputPath);
   await mkdir(path.dirname(outputPath), { recursive: true });
 
   const [markdown, template] = await Promise.all([
@@ -88,19 +96,14 @@ async function main() {
     relativeStylesPath(outputPath),
   );
 
+  const overlap = await checkResumeOverlap(inputPath, args.resumePath, letter);
+
   await atomicWriteFile(outputPath, html);
-  if (workflowState) {
-    await updateWorkflowStateAfterCoverLetter(
-      workflowState,
-      statePath,
-      inputPath,
-      outputPath,
-      letter,
-    );
-  }
+  await updateWorkflowStateAfterCoverLetter(inputPath, outputPath, letter, overlap);
   console.log(
     `Created ${path.relative(process.cwd(), outputPath)} (${letter.bodyWordCount} body words)`,
   );
+  reportResumeOverlap(overlap);
 }
 
 function parseArgs(argv) {
@@ -110,6 +113,7 @@ function parseArgs(argv) {
     templatePath: "",
     role: "",
     company: "",
+    resumePath: "",
     minWords: DEFAULT_MIN_WORDS,
     maxWords: DEFAULT_MAX_WORDS,
     paragraphs: DEFAULT_PARAGRAPHS,
@@ -137,6 +141,10 @@ function parseArgs(argv) {
       args.company = readOptionValue(argv, ++index, "--company");
     } else if (arg.startsWith("--company=")) {
       args.company = arg.slice("--company=".length);
+    } else if (arg === "--resume") {
+      args.resumePath = readOptionValue(argv, ++index, "--resume");
+    } else if (arg.startsWith("--resume=")) {
+      args.resumePath = arg.slice("--resume=".length);
     } else if (arg === "--min-words") {
       args.minWords = parsePositiveInteger(
         readOptionValue(argv, ++index, "--min-words"),
@@ -210,25 +218,24 @@ Options:
   --role ROLE           Role shown in the cover letter title.
   --company COMPANY     Company shown in the cover letter title.
   --template FILE       HTML template. Defaults to base/cover-letter-template.html.
+  --resume FILE         Resume HTML to compare against. Defaults to outputs.resumeHtml
+                        in the letter folder's workflow-state.json.
   --min-words NUMBER    Minimum body words. Defaults to ${DEFAULT_MIN_WORDS}.
   --max-words NUMBER    Maximum body words. Defaults to ${DEFAULT_MAX_WORDS}.
   --paragraphs NUMBER   Required body paragraphs. Defaults to ${DEFAULT_PARAGRAPHS}.
   --output, -o FILE     HTML output path. Defaults to the Markdown path with .html.
   --help, -h            Show this help.
 
-Candidate name and email are required. Location, phone, portfolio, and LinkedIn
-are optional; supplied values are validated and only present values are rendered.
+The template must contain these {{PLACEHOLDER}} fields:
+  ${REQUIRED_TEMPLATE_PLACEHOLDERS.join(", ")}
 
-Required template fields:
-  ${REQUIRED_TEMPLATE_PLACEHOLDERS.map((item) => `{{${item}}}`).join(", ")}
+BODY_PARAGRAPHS is the only raw-HTML field. Every other field is HTML-escaped.
 
-Optional template fields:
-  ${OPTIONAL_TEMPLATE_PLACEHOLDERS.map((item) => `{{${item}}}`).join(", ")}
-
-CONTACT_LINES and BODY_PARAGRAPHS are generated HTML. Every other field is escaped.
+The letter should complement the resume, not restate it. Sentences that reuse a
+resume number or a ${OVERLAP_PHRASE_WORDS}-word resume phrase are reported as warnings; rendering continues.
 
 Example:
-  node scripts/generate-cover-letter-html.mjs applications/example/cover-letter.md --role "Product Designer" --company "Example Company"
+  node scripts/generate-cover-letter-html.mjs applications/example/cover-letter.md --role "Product Designer" --company "Company"
 `);
 }
 
@@ -285,7 +292,7 @@ function parseCoverLetter(markdown, args) {
   const inferred = inferRoleAndCompany(paragraphs.join("\n\n"));
   const role = String(args.role || inferred.role || "").trim();
   const company = String(args.company || inferred.company || "").trim();
-  validateRequiredText(role, "Role", ["role", "role title", "position"]);
+  validateRequiredText(role, "Role", ["role", "position"]);
   validateRequiredText(company, "Company", ["company", "company name"]);
 
   return {
@@ -301,13 +308,15 @@ function parseCoverLetter(markdown, args) {
 
 function parseContactHeader(headerLines) {
   const lines = headerLines
-    .map((line) => String(line).trim())
+    .map(cleanMarkdownLine)
     .filter(Boolean)
     .filter((line) => line !== "---");
   if (lines.length === 0) return emptyContact();
 
   let nameIndex = 0;
-  if (/^cover letter\b/i.test(stripHeading(lines[0]))) nameIndex = 1;
+  if (/^cover letter\b/i.test(stripHeading(lines[0]))) {
+    nameIndex = 1;
+  }
 
   const name = stripHeading(lines[nameIndex] || "");
   const searchableLines = lines.slice(nameIndex + 1);
@@ -317,27 +326,21 @@ function parseContactHeader(headerLines) {
     .filter(Boolean);
   const allContactText = searchableLines.join(" | ");
   const email = firstEmail(allContactText);
-  const phone =
-    items.find((item) => {
-      return (
-        !item.includes("@") &&
-        !looksLikeWebAddress(item) &&
-        digitCount(item) >= 7
-      );
-    }) || "";
+  const phone = items.find((item) => {
+    return !item.includes("@") && !looksLikeWebAddress(item) && digitCount(item) >= 7;
+  }) || "";
   const links = items.map(parseLinkItem).filter(Boolean);
   const portfolio = links.find((link) => !isLinkedInLink(link)) || emptyLink();
   const linkedin = links.find(isLinkedInLink) || emptyLink();
-  const location =
-    searchableLines.find((line) => {
-      return (
-        !firstEmail(line) &&
-        digitCount(line) < 7 &&
-        !looksLikeWebAddress(line) &&
-        !looksLikeDate(line) &&
-        !/^(?:to|recipient|hiring team|hiring manager)\b/i.test(line)
-      );
-    }) || "";
+  const location = searchableLines.find((line) => {
+    return (
+      !firstEmail(line) &&
+      digitCount(line) < 7 &&
+      !looksLikeWebAddress(line) &&
+      !looksLikeDate(line) &&
+      !/^(?:to|recipient|hiring team|hiring manager)\b/i.test(line)
+    );
+  }) || "";
 
   return { name, location, email, phone, portfolio, linkedin };
 }
@@ -357,15 +360,12 @@ function emptyLink() {
   return { label: "", href: "" };
 }
 
-function stripHeading(line) {
-  return String(line).replace(/^#+\s*/, "").trim();
+function cleanMarkdownLine(line) {
+  return String(line).replace(/\s+$/, "").trim();
 }
 
-function firstEmail(value) {
-  const match = String(value).match(
-    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
-  );
-  return match ? match[0] : "";
+function stripHeading(line) {
+  return String(line).replace(/^#+\s*/, "").trim();
 }
 
 function parseLinkItem(item) {
@@ -376,10 +376,7 @@ function parseLinkItem(item) {
   }
 
   if (!looksLikeWebAddress(value) || value.includes("@")) return null;
-  const rawAddress =
-    value.match(
-      /(?:https?:\/\/)?(?:www\.)?[A-Z0-9.-]+\.[A-Z]{2,}(?:\/[^\s|]*)?/i,
-    )?.[0] || "";
+  const rawAddress = value.match(/(?:https?:\/\/)?(?:www\.)?[A-Z0-9.-]+\.[A-Z]{2,}(?:\/[^\s|]*)?/i)?.[0] || "";
   if (!rawAddress) return null;
   return { label: rawAddress, href: toUrl(rawAddress) };
 }
@@ -404,45 +401,42 @@ function digitCount(value) {
   return (String(value).match(/\d/g) || []).length;
 }
 
-function validateContact(contact) {
-  validateRequiredText(contact.name, "Candidate name", ["your name", "candidate name", "name"]);
-
-  if (!contact.email || !isValidEmail(contact.email) || isPlaceholderEmail(contact.email)) {
-    throw new Error("Contact email is missing, invalid, or still a placeholder.");
-  }
-  if (contact.location) {
-    validateRequiredText(contact.location, "Location", ["location", "city, region"]);
-  }
-  if (contact.phone && digitCount(contact.phone) < 7) {
-    throw new Error("Contact phone is invalid.");
-  }
-  if (contact.portfolio.href) validateContactLink(contact.portfolio, "Portfolio");
-  if (contact.linkedin.href) {
-    validateContactLink(contact.linkedin, "LinkedIn");
-    if (!isLinkedInLink(contact.linkedin)) {
-      throw new Error("LinkedIn contact must use a linkedin.com URL.");
-    }
-  }
-}
-
-function isValidEmail(value) {
-  return /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(String(value));
-}
-
-function isPlaceholderEmail(value) {
-  return /^(?:professional-email|name)@example\.com$|youremail/i.test(
-    String(value),
+function firstEmail(value) {
+  const match = String(value).match(
+    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
   );
+  return match ? match[0] : "";
+}
+
+function validateContact(contact) {
+  validateRequiredText(contact.name, "Candidate name", ["your name", "name"]);
+  validateRequiredText(contact.location, "Location", ["location"]);
+
+  if (!contact.email || /example\.com|youremail/i.test(contact.email)) {
+    throw new Error("Contact email is missing or invalid.");
+  }
+  if (!contact.phone || digitCount(contact.phone) < 7) {
+    throw new Error("Contact phone is missing or invalid.");
+  }
+  validateContactLink(contact.portfolio, "Portfolio");
+  validateContactLink(contact.linkedin, "LinkedIn");
+  if (!isLinkedInLink(contact.linkedin)) {
+    throw new Error("LinkedIn contact must use a linkedin.com URL.");
+  }
 }
 
 function validateContactLink(link, label) {
+  if (!link.label || !link.href) {
+    throw new Error(`${label} contact is missing or invalid.`);
+  }
+
   try {
     const parsed = new URL(link.href);
     if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname.includes(".")) {
       throw new Error();
     }
   } catch {
-    throw new Error(`${label} contact is invalid.`);
+    throw new Error(`${label} contact is missing or invalid.`);
   }
 }
 
@@ -466,17 +460,40 @@ function isSignoff(line) {
   );
 }
 
+function isBulletBlock(block) {
+  const lines = String(block)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 && lines.every((line) => /^[-*]\s+/.test(line));
+}
+
+function parseBulletItems(block) {
+  return String(block)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.replace(/^[-*]\s+/, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
 function parseBodyParagraphs(lines) {
   const source = lines.join("\n").trim();
   if (!source) return [];
 
   return source
     .split(/\n\s*\n+/)
-    .map((paragraph) => {
-      return paragraph
+    .map((block) => {
+      const blockLines = block
         .split("\n")
         .map((line) => line.trim())
-        .filter(Boolean)
+        .filter(Boolean);
+      if (blockLines.length > 0 && blockLines.every((line) => /^[-*]\s+/.test(line))) {
+        return blockLines
+          .map((line) => `- ${line.replace(/^[-*]\s+/, "").replace(/\s+/g, " ").trim()}`)
+          .join("\n");
+      }
+      return blockLines
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
@@ -487,6 +504,8 @@ function parseBodyParagraphs(lines) {
 function countBodyWords(paragraphs) {
   const plainText = paragraphs
     .join(" ")
+    .replace(/^\s*[-*]\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\[([^\]]+)\]\((?:https?:\/\/)?[^)]+\)/g, "$1")
     .replace(/(?:https?:\/\/|www\.)\S+/gi, " link ")
     .replace(/<[^>]+>/g, " ");
@@ -503,23 +522,32 @@ function inferRoleAndCompany(text) {
 
   for (const pattern of patterns) {
     const match = String(text).match(pattern);
-    if (match) return { role: match[1].trim(), company: match[2].trim() };
+    if (match) {
+      return { role: match[1].trim(), company: match[2].trim() };
+    }
   }
+
   return {};
 }
 
 function renderCoverLetter(template, letter, stylesHref) {
   const body = letter.paragraphs
-    .map((paragraph) => `<p>${formatInlineText(paragraph)}</p>`)
+    .map((block) => {
+      if (isBulletBlock(block)) {
+        const items = parseBulletItems(block)
+          .map((item) => `            <li>${formatInlineText(item)}</li>`)
+          .join("\n");
+        return `<ul>\n${items}\n          </ul>`;
+      }
+      return `<p>${formatInlineText(block)}</p>`;
+    })
     .join("\n\n          ");
-  const contactLines = renderContactLines(letter);
   const replacements = {
     DOCUMENT_TITLE: escapeHtml(
       `${letter.name} - ${letter.company} Cover Letter`,
     ),
     STYLES_HREF: escapeAttribute(stylesHref),
     NAME: escapeHtml(letter.name),
-    CONTACT_LINES: contactLines,
     EMAIL: escapeHtml(letter.email),
     EMAIL_HREF: escapeAttribute(`mailto:${letter.email}`),
     PORTFOLIO: escapeHtml(letter.portfolio.label),
@@ -536,25 +564,6 @@ function renderCoverLetter(template, letter, stylesHref) {
   };
 
   return applyTemplate(template, replacements);
-}
-
-function renderContactLines(letter) {
-  const lines = [
-    `<a href="${escapeAttribute(`mailto:${letter.email}`)}">${escapeHtml(letter.email)}</a>`,
-  ];
-  if (letter.portfolio.href) {
-    lines.push(
-      `<a href="${escapeAttribute(letter.portfolio.href)}">${escapeHtml(letter.portfolio.label)}</a>`,
-    );
-  }
-  if (letter.linkedin.href) {
-    lines.push(
-      `<a href="${escapeAttribute(letter.linkedin.href)}">${escapeHtml(letter.linkedin.label)}</a>`,
-    );
-  }
-  if (letter.phone) lines.push(escapeHtml(letter.phone));
-  if (letter.location) lines.push(escapeHtml(letter.location));
-  return lines.join("<br />\n              ");
 }
 
 function applyTemplate(template, replacements) {
@@ -601,7 +610,9 @@ function relativeStylesPath(outputPath) {
 function toUrl(value) {
   const normalized = String(value).trim();
   if (/^https?:\/\//i.test(normalized)) return normalized;
-  if (/^linkedin\.com\//i.test(normalized)) return `https://www.${normalized}`;
+  if (/^linkedin\.com\//i.test(normalized)) {
+    return `https://www.${normalized}`;
+  }
   return `https://${normalized}`;
 }
 
@@ -628,6 +639,7 @@ function formatInlineText(value) {
   );
 
   let html = linkify(escapeHtml(withTokens));
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   links.forEach((link, index) => {
     html = html.replace(`${tokenPrefix}${index}__`, link);
   });
@@ -673,85 +685,197 @@ async function atomicWriteFile(outputPath, contents) {
   }
 }
 
-async function readOptionalWorkflowState(statePath) {
-  try {
-    const state = JSON.parse(await readFile(statePath, "utf8"));
-    validateWorkflowState(state, statePath);
-    return state;
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    if (error.message.startsWith("Invalid workflow state")) throw error;
-    throw new Error(`Invalid workflow state JSON: ${statePath}: ${error.message}`);
-  }
-}
-
-function validateWorkflowState(state, statePath) {
-  if (!isPlainObject(state)) {
-    throw new Error(`Invalid workflow state JSON: ${statePath}: root value must be an object`);
-  }
-  for (const key of ["checks", "coverLetterChecks", "outputs"]) {
-    if (state[key] !== undefined && !isPlainObject(state[key])) {
-      throw new Error(
-        `Invalid workflow state JSON: ${statePath}: ${key} must be an object`,
-      );
+async function checkResumeOverlap(inputPath, resumeArg, letter) {
+  let resumePath = resumeArg ? path.resolve(resumeArg) : "";
+  if (!resumePath) {
+    const state = await readOptionalWorkflowState(
+      path.join(path.dirname(inputPath), "workflow-state.json"),
+    );
+    const stateResume = state?.outputs?.resumeHtml;
+    if (typeof stateResume === "string" && stateResume.trim()) {
+      resumePath = path.join(path.dirname(inputPath), stateResume);
     }
   }
+  if (!resumePath) return { status: "not-checked", reason: "no resume HTML found" };
+
+  let resumeHtml;
+  try {
+    resumeHtml = await readFile(resumePath, "utf8");
+  } catch {
+    return { status: "not-checked", reason: `resume HTML not readable: ${resumePath}` };
+  }
+
+  const resumeText = extractResumeText(resumeHtml).sections
+    .filter((section) => !OVERLAP_IGNORED_SECTIONS.test(section.name.trim()))
+    .map((section) => section.text)
+    .join(" ");
+  const findings = findResumeOverlap(letter.paragraphs, resumeText);
+  return {
+    status: findings.length ? "warnings" : "clear",
+    resume: relativeStatePath(path.dirname(inputPath), resumePath),
+    findings,
+  };
 }
 
-function assertCoverLetterConfirmation(state, statePath) {
-  if (!state || !Object.hasOwn(state, "workflowVersion")) return;
-  if (state.workflowVersion !== 2) {
-    throw new Error(
-      `Unsupported workflowVersion in workflow state: ${statePath}. Expected 2.`,
-    );
+export function findResumeOverlap(paragraphs, resumeText) {
+  const resumeTokens = overlapTokens(resumeText);
+  const resumePhrases = new Set();
+  for (let index = 0; index + OVERLAP_PHRASE_WORDS <= resumeTokens.length; index += 1) {
+    resumePhrases.add(resumeTokens.slice(index, index + OVERLAP_PHRASE_WORDS).join(" "));
   }
-  const confirmation = state.coverLetterChecks?.markdown;
-  if (!["confirmed", "waived"].includes(confirmation)) {
-    throw new Error(
-      `Cover-letter Markdown confirmation is required before rendering. Set workflow-state.json coverLetterChecks.markdown to confirmed or waived: ${statePath}`,
-    );
+  const resumeNumbers = new Set(significantNumbers(resumeText));
+
+  const findings = [];
+  paragraphs.forEach((paragraph, paragraphIndex) => {
+    for (const sentence of splitSentences(plainLetterText(paragraph))) {
+      const numbers = [...new Set(significantNumbers(sentence))].filter((value) =>
+        resumeNumbers.has(value),
+      );
+      const phrases = matchedPhrases(overlapTokens(sentence), resumePhrases);
+      if (numbers.length || phrases.length) {
+        findings.push({ paragraph: paragraphIndex + 1, sentence, numbers, phrases });
+      }
+    }
+  });
+  return findings;
+}
+
+function plainLetterText(value) {
+  return String(value)
+    .replace(/^\s*[-*]\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/)?[^)]+\)/g, "$1")
+    .replace(/(?:https?:\/\/|www\.)\S+/gi, " ");
+}
+
+function splitSentences(text) {
+  return String(text)
+    .split(/\n+/)
+    .flatMap((line) => line.split(/(?<=[.!?])\s+(?=[A-Z0-9"“‘(])/))
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+function overlapTokens(text) {
+  return (
+    String(text)
+      .toLowerCase()
+      .replace(/[’']/g, "")
+      .match(/[\p{L}\p{N}]+/gu) || []
+  );
+}
+
+function significantNumbers(text) {
+  const matches = String(text).match(/(?<![\p{L}\p{N}])\d[\d,]*(?:\.\d+)?\+?%?/gu) || [];
+  return matches
+    .map((value) => value.replace(/,(?=\d{3}\b)/g, "").replace(/[,.]+$/, ""))
+    .filter((value) => {
+      const digits = value.replace(/\D/g, "");
+      if (/^(?:19|20)\d{2}$/.test(value)) return false;
+      return digits.length >= 2 || /[+%]/.test(value);
+    })
+    .map((value) => value.replace(/\+$/, ""));
+}
+
+function matchedPhrases(tokens, resumePhrases) {
+  const covered = new Array(tokens.length).fill(false);
+  for (let index = 0; index + OVERLAP_PHRASE_WORDS <= tokens.length; index += 1) {
+    const window = tokens.slice(index, index + OVERLAP_PHRASE_WORDS);
+    const contentWords = window.filter((token) => !OVERLAP_STOPWORDS.has(token));
+    if (contentWords.length < 2) continue;
+    if (resumePhrases.has(window.join(" "))) {
+      for (let offset = 0; offset < OVERLAP_PHRASE_WORDS; offset += 1) {
+        covered[index + offset] = true;
+      }
+    }
+  }
+
+  const spans = [];
+  let start = -1;
+  covered.forEach((isCovered, index) => {
+    if (isCovered && start < 0) start = index;
+    if (!isCovered && start >= 0) {
+      spans.push(tokens.slice(start, index).join(" "));
+      start = -1;
+    }
+  });
+  if (start >= 0) spans.push(tokens.slice(start).join(" "));
+  return spans;
+}
+
+function reportResumeOverlap(overlap) {
+  if (overlap.status === "not-checked") {
+    console.log(`Resume overlap check skipped: ${overlap.reason}. Use --resume <file> to compare.`);
+    return;
+  }
+  if (overlap.status === "clear") {
+    console.log(`Resume overlap check: no resume numbers or ${OVERLAP_PHRASE_WORDS}-word resume phrases reused.`);
+    return;
+  }
+
+  console.warn(
+    `Resume overlap warning: ${overlap.findings.length} sentence(s) reuse resume content. Rewrite each as reasoning, or keep it as that paragraph's one anchor.`,
+  );
+  for (const finding of overlap.findings) {
+    const reused = [
+      ...finding.numbers.map((value) => `number ${value}`),
+      ...finding.phrases.map((value) => `"${value}"`),
+    ].join("; ");
+    console.warn(`  P${finding.paragraph}: ${finding.sentence}`);
+    console.warn(`      reuses: ${reused}`);
   }
 }
 
-async function updateWorkflowStateAfterCoverLetter(
-  state,
-  statePath,
-  inputPath,
-  outputPath,
-  letter,
-) {
+async function updateWorkflowStateAfterCoverLetter(inputPath, outputPath, letter, overlap) {
   const stateDirectory = path.dirname(inputPath);
-  const {
-    layout: _staleLayout,
-    pdf: _stalePdf,
-    pdfPages: _stalePdfPages,
-    ...retainedCoverChecks
-  } = state.coverLetterChecks || {};
-  const {
-    coverLetterPdf: _staleCoverLetterPdf,
-    ...retainedOutputs
-  } = state.outputs || {};
+  const statePath = path.join(stateDirectory, "workflow-state.json");
+  const state = await readOptionalWorkflowState(statePath);
+  if (!state) return false;
+
+  const coverLetterChecks = isPlainObject(state.coverLetterChecks)
+    ? state.coverLetterChecks
+    : {};
+  const outputs = isPlainObject(state.outputs) ? state.outputs : {};
   const nextState = {
     ...state,
     stage: "cover-letter-rendered",
     updatedAt: new Date().toISOString(),
     coverLetterChecks: {
-      ...retainedCoverChecks,
+      ...coverLetterChecks,
       html: "generated",
       bodyWords: letter.bodyWordCount,
       paragraphs: letter.paragraphs.length,
-      layout: "pending",
-      pdf: "pending",
-      pdfPages: null,
+      resumeOverlap: summarizeOverlap(overlap),
     },
     outputs: {
-      ...retainedOutputs,
+      ...outputs,
       coverLetterMarkdown: relativeStatePath(stateDirectory, inputPath),
       coverLetterHtml: relativeStatePath(stateDirectory, outputPath),
     },
   };
 
   await atomicWriteFile(statePath, `${JSON.stringify(nextState, null, 2)}\n`);
+  return true;
+}
+
+function summarizeOverlap(overlap) {
+  if (!overlap || overlap.status === "not-checked") return "not-checked";
+  if (overlap.status === "clear") return "clear";
+  const paragraphs = [...new Set(overlap.findings.map((finding) => `P${finding.paragraph}`))];
+  return `warnings: ${overlap.findings.length} sentence(s) in ${paragraphs.join(", ")}`;
+}
+
+async function readOptionalWorkflowState(statePath) {
+  try {
+    const parsed = JSON.parse(await readFile(statePath, "utf8"));
+    if (!isPlainObject(parsed)) {
+      throw new Error("root value must be an object");
+    }
+    return parsed;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`Invalid workflow state JSON: ${statePath}: ${error.message}`);
+  }
 }
 
 function isPlainObject(value) {

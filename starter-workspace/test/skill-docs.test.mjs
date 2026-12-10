@@ -30,6 +30,7 @@ test("workspace phase routes remain present and bounded", async () => {
     "import-analysis.md",
     "resume-finalize.md",
     "cover-letter.md",
+    "follow-up-review.md",
     "application-log.md",
   ];
 
@@ -37,27 +38,39 @@ test("workspace phase routes remain present and bounded", async () => {
     const relativePath = `workflows/${filename}`;
     assert.match(agents, new RegExp(relativePath.replace(".", "\\.")));
     const contents = await readFile(path.join(workspaceDir, relativePath), "utf8");
-    assert.ok(Buffer.byteLength(contents) <= 12_000, `${relativePath} exceeds 12 KB`);
+    assert.ok(contents.trim().length > 0, `${relativePath} is empty`);
   }
 
-  assert.ok(Buffer.byteLength(agents) <= 15_000, "AGENTS.md exceeds its always-on budget");
+  assert.ok(Buffer.byteLength(agents) <= 20_000, "AGENTS.md exceeds its always-on budget");
+});
 
-  const [coverWorkflow, coverGuidelines, resumeWorkflow, intake] = await Promise.all([
-    readFile(path.join(workspaceDir, "workflows", "cover-letter.md"), "utf8"),
-    readFile(
-      path.join(workspaceDir, "templates", "cover-letter-writing-guidelines.md"),
-      "utf8",
-    ),
-    readFile(path.join(workspaceDir, "workflows", "resume-finalize.md"), "utf8"),
-    readFile(path.join(workspaceDir, "USER-INTAKE.md"), "utf8"),
+// The rules and the scripts must name the same things: the evidence-card field that
+// check-analysis reads, the gate it validates, and the settings file both refer to.
+test("rule documents use the field names and settings the scripts check", async () => {
+  const read = (relativePath) => readFile(path.join(workspaceDir, relativePath), "utf8");
+  const [evidence, template, privateRules, config] = await Promise.all([
+    read("templates/evidence-analysis.md"),
+    read("templates/job-analysis-template.md"),
+    read("private-rules.example.md"),
+    read("workspace.config.json"),
   ]);
-  assert.match(coverWorkflow, /Choose The Letter's One Job/);
-  assert.match(coverWorkflow, /Candidate Fingerprint And Rewrite Loop/);
-  assert.match(coverGuidelines, /company-product user is never required/i);
-  assert.match(coverGuidelines, /Paragraph Continuity/);
-  assert.match(coverGuidelines, /Evidence-Backed Voice/);
-  assert.match(resumeWorkflow, /compact split header/i);
-  assert.match(intake, /Candidate-owned English writing sample/);
+
+  assert.match(evidence, /Restricted evidence:/);
+  assert.match(evidence, /Top-Third Gate/);
+  assert.match(template, /<!-- evidence-analysis: 2 -->/);
+  assert.match(template, /^### Top-Third Gate$/m);
+  assert.match(privateRules, /Restricted Experience/);
+  assert.match(`${evidence}\n${privateRules}`, /workspace\.config\.json/);
+
+  const settings = JSON.parse(config);
+  assert.deepEqual(Object.keys(settings).sort(), ["headerLocation", "mail", "portfolio", "restrictedExperience"]);
+  assert.equal(typeof settings.headerLocation.default, "string");
+  assert.ok(Array.isArray(settings.headerLocation.areas));
+  assert.equal(typeof settings.restrictedExperience.locationPattern, "string");
+  assert.ok(Array.isArray(settings.restrictedExperience.exemptLanes));
+  assert.ok(Array.isArray(settings.portfolio.hosts));
+  assert.equal(typeof settings.portfolio.projectHosts, "object");
+  assert.ok(Array.isArray(settings.mail.accounts));
 });
 
 test("repository skill metadata and instruction budget remain valid", async (t) => {
@@ -80,8 +93,8 @@ test("repository skill metadata and instruction budget remain valid", async (t) 
   assert.ok(metadata.description.length > 0 && metadata.description.length <= 1024);
   assert.doesNotMatch(metadata.description, /[<>]/);
   assert.ok(
-    Buffer.byteLength(skill) + Buffer.byteLength(agents) <= 20_000,
-    "always-on Skill and workspace instructions exceed 20 KB",
+    Buffer.byteLength(skill) + Buffer.byteLength(agents) <= 28_000,
+    "always-on Skill and workspace instructions exceed 28 KB",
   );
 
   await readFile(

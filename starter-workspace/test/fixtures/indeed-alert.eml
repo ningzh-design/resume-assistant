@@ -1,0 +1,43 @@
+Return-Path: <alert@indeed.com>
+From: Indeed <alert@indeed.com>
+To: someone@example.com
+Subject: 3 new design jobs in Ontario
+Date: Thu, 24 Sep 2026 07:15:00 -0400
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1_example"
+
+--b1_example
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+Junior UX Designer - Skyline Staffing
+https://ca.indeed.com/rc/clk/dl?jk=0123456789abcdef&from=ja
+
+--b1_example
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><table>
+<tr><td class=3D"job">
+<a href=3D"https://ca.indeed.com/rc/clk/dl?jk=3D0123456789abcdef&amp;from=
+=3Dja&amp;qd=3Dabc&amp;rd=3D1&amp;tk=3D0000000000000000&amp;alid=3D6a32e7e2=
+b2e30a3b12c9bef5"><strong>Junior UX Designer</strong></a>
+<div>Skyline Staffing</div><div>Toronto, ON</div><div>$55,000 &#8211; $65,0=
+00 a year</div><div>Easily apply</div>
+</td></tr>
+<tr><td class=3D"job">
+<a href=3D"https://cts.indeed.com/v3/H4sIAAAA?url=3Dhttps%3A%2F%2Fca.indeed=
+.com%2Fpagead%2Fclk%3Fmo%3Dr%26jk%3Dabcdef0123456789%26from%3Dja"><b>Graphi=
+c Designer</b></a>
+<span>Acme Print Co.</span><br><span>Vancouver, BC</span><br><span>New</span>
+<a href=3D"https://ca.indeed.com/rc/clk/dl?jk=3Dabcdef0123456789&amp;from=
+=3Dja">View job</a>
+</td></tr>
+<tr><td class=3D"job"><a href=3D"https://www.linkedin.com/comm/jobs/view/44=
+71234567/?trackingId=3Dx">Product Designer</a><p>Example Commerce</p><p>Canada (Remo=
+te)</p></td></tr>
+<tr><td><a href=3D"https://ca.indeed.com/jobs?q=3Ddesigner&amp;from=3Dja">S=
+ee all jobs</a> <a href=3D"https://ca.indeed.com/unsubscribe">Unsubscribe</=
+a></td></tr>
+</table></body></html>
+--b1_example--

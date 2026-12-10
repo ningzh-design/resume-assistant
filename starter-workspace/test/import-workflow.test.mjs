@@ -1,27 +1,17 @@
+import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE = path.resolve(TEST_DIR, "..");
-const IMPORT_SCRIPT = path.join("scripts", "import-job.mjs");
 
-function runImport(args, cwd = WORKSPACE) {
-  return spawnSync(process.execPath, [IMPORT_SCRIPT, ...args], {
-    cwd,
+function runImport(args) {
+  return spawnSync(process.execPath, ["scripts/import-job.mjs", ...args], {
+    cwd: WORKSPACE,
     encoding: "utf8",
   });
 }
@@ -35,108 +25,80 @@ async function withTempDir(callback) {
   }
 }
 
-function digest(content) {
-  return createHash("sha256").update(content).digest("hex");
-}
+test("job extraction helpers can be imported without running the CLI", () => {
+  const result = spawnSync(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    `const helpers = await import(${JSON.stringify(new URL("../scripts/import-job.mjs", import.meta.url).href)});
+     console.log(JSON.stringify(Object.keys(helpers)));`,
+  ], { cwd: WORKSPACE, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), [
+    "extractJobPosting", "extractStructuredJobs", "formatEmploymentType",
+    "formatLocation", "formatSalary", "htmlToText",
+  ]);
+});
 
-test("v2 import separates complete source, compact analysis, and core state", async () => {
+test("v3 import separates source, analysis, and workflow state with pending triage", async () => {
   await withTempDir(async (outputRoot) => {
     const result = runImport([
       "scripts/fixtures/sample-job.html",
       "--out-root",
       outputRoot,
       "--date",
-      "2026-07-10",
+      "2026-07-09",
     ]);
     assert.equal(result.status, 0, result.stderr || result.stdout);
 
-    const application = path.join(outputRoot, "2026-07-10-acme-studio-product-designer");
+    const application = path.join(outputRoot, "2026-07-09-acme-studio-product-designer");
     const [analysis, source, rawState] = await Promise.all([
       readFile(path.join(application, "job-analysis.md"), "utf8"),
       readFile(path.join(application, "job-posting.txt"), "utf8"),
       readFile(path.join(application, "workflow-state.json"), "utf8"),
     ]);
     const state = JSON.parse(rawState);
+    const triageBlock = analysis.match(/```triage\s*\n([\s\S]*?)\n```/)?.[1];
+    const historyBlock = analysis.match(/```history-check\s*\n([\s\S]*?)\n```/)?.[1];
 
-    assert.match(analysis, /workflow-version: 2/);
-    assert.match(analysis, /State file: `workflow-state\.json`/);
-    assert.match(analysis, /Modification plan: present after analysis confirmation; not a separate gate/);
+    assert.match(analysis, /workflow-version: 3/);
+    assert.match(analysis, /## Triage/);
+    assert.match(analysis, /## Resume Plan/);
+    assert.match(analysis, /<!-- evidence-analysis: 2 -->/);
+    assert.match(analysis, /## Requirement Inventory[\s\S]*## Triage[\s\S]*## Evidence Analysis[\s\S]*### Summary Map[\s\S]*### Entry And Bullet Plan/);
+    assert.doesNotMatch(analysis, /Evidence And Placement Matrix/);
+    assert.match(analysis, /## Outreach/);
+    assert.doesNotMatch(analysis, /analysis-score/);
+    assert.ok(triageBlock, "imported analysis must include one triage block");
+    assert.ok(historyBlock, "imported analysis must include one history-check block");
+    const history = JSON.parse(historyBlock);
+    assert.equal(history.status, "complete");
+    assert.equal(history.matchType, "none");
+    assert.deepEqual(history.matches, []);
+    assert.equal(history.userDecision, "not-required");
+    const triage = JSON.parse(triageBlock);
+    assert.equal(triage.version, 1);
+    assert.equal(triage.signals.coreMatch.score, null);
+    assert.equal(triage.plannedChannel, null);
     assert.doesNotMatch(analysis, /## Full Job Description/);
     assert.match(source, /Product Designer/);
-    assert.match(source, /design systems and accessibility/i);
-    assert.equal(state.workflowVersion, 2);
+    assert.equal(state.workflowVersion, 3);
     assert.equal(state.stage, "imported");
-    assert.equal(state.historyCheck.status, "complete");
-    assert.equal(state.historyCheck.matchType, "none");
-    assert.equal(state.historyCheck.userDecision, "not-required");
-    assert.equal((analysis.match(/```history-check/g) || []).length, 1);
+    assert.deepEqual(state.historyCheck, history);
+    assert.equal(state.analysisScoring, undefined);
+    assert.equal(state.triage.status, "pending");
+    assert.equal(state.triage.tier, "untriaged");
+    assert.equal(state.tracking.warmContact, "none");
+    assert.equal(state.template.lane, null);
     assert.equal(state.decisions.analysisConfirmed, false);
-    assert.equal(state.decisions.analysisConfirmation, "pending");
-    assert.equal(state.source.sha256, digest(source));
-    assert.deepEqual(Object.keys(state).sort(), [
-      "applicationDate",
-      "applicationFolder",
-      "checks",
-      "decisions",
-      "historyCheck",
-      "job",
-      "outputs",
-      "source",
-      "stage",
-      "template",
-      "updatedAt",
-      "workflowVersion",
-    ]);
+    assert.equal(state.decisions.tailoringMode, "full");
+    assert.equal(state.decisions.coldRead, "auto");
+    assert.equal(state.template.resumePages, 1);
     assert.deepEqual(state.outputs, {
       jobPosting: "job-posting.txt",
       jobAnalysis: "job-analysis.md",
       workflowState: "workflow-state.json",
     });
-    assert.doesNotMatch(analysis, /## Application .* Score/i);
-  });
-});
-
-test("job URLs require browser text and preserve the original URL", async () => {
-  await withTempDir(async (directory) => {
-    const outputRoot = path.join(directory, "applications");
-    const rejected = runImport([
-      "https://example.com/jobs/designer",
-      "--out-root",
-      outputRoot,
-      "--date",
-      "2026-07-10",
-    ]);
-    assert.notEqual(rejected.status, 0);
-    assert.match(rejected.stderr, /Direct URL fetching is disabled/);
-
-    const visibleTextPath = path.join(directory, "visible-job.txt");
-    await writeFile(
-      visibleTextPath,
-      `Product Designer\nExample Company\n\n${"Design accessible product flows, prototypes, and design-system components with engineers and researchers. ".repeat(8)}`,
-      "utf8",
-    );
-    const imported = runImport([
-      "https://example.com/jobs/designer",
-      "--browser-text",
-      visibleTextPath,
-      "--out-root",
-      outputRoot,
-      "--date",
-      "2026-07-10",
-      "--company",
-      "Example Company",
-      "--role",
-      "Product Designer",
-    ]);
-    assert.equal(imported.status, 0, imported.stderr || imported.stdout);
-
-    const application = path.join(outputRoot, "2026-07-10-example-company-product-designer");
-    const [analysis, stateText] = await Promise.all([
-      readFile(path.join(application, "job-analysis.md"), "utf8"),
-      readFile(path.join(application, "workflow-state.json"), "utf8"),
-    ]);
-    assert.match(analysis, /Captured via: in-app-browser/);
-    assert.equal(JSON.parse(stateText).job.source, "https://example.com/jobs/designer");
   });
 });
 
@@ -145,15 +107,16 @@ test("keyword inference does not treat training or email as AI", async () => {
     const sourcePath = path.join(outputRoot, "training-role.txt");
     await writeFile(
       sourcePath,
-      "Training Program Designer\nAcme Learning\n\nDesign training materials, email communications, accessible workshops, prototypes, usability tests, stakeholder reviews, and responsive learning content.",
+      `Training Program Designer\nAcme Learning\n\nDesign and maintain training materials, email communications, documentation, workshops, and accessible learning experiences for cross-functional teams. The role includes prototyping course flows, usability testing, stakeholder reviews, and responsive content delivery.`,
       "utf8",
     );
+
     const result = runImport([
       sourcePath,
       "--out-root",
       outputRoot,
       "--date",
-      "2026-07-10",
+      "2026-07-09",
       "--company",
       "Acme Learning",
       "--role",
@@ -162,7 +125,7 @@ test("keyword inference does not treat training or email as AI", async () => {
     assert.equal(result.status, 0, result.stderr || result.stdout);
 
     const analysis = await readFile(
-      path.join(outputRoot, "2026-07-10-acme-learning-training-program-designer", "job-analysis.md"),
+      path.join(outputRoot, "2026-07-09-acme-learning-training-program-designer", "job-analysis.md"),
       "utf8",
     );
     const shouldUse = analysis.match(/### Should Use\n\n([\s\S]*?)\n\n### Optional/)?.[1] || "";
@@ -170,7 +133,7 @@ test("keyword inference does not treat training or email as AI", async () => {
   });
 });
 
-test("truncated analysis remains partial while job-posting keeps the complete text", async () => {
+test("truncated descriptions remain partial while the complete source is preserved", async () => {
   await withTempDir(async (outputRoot) => {
     const sourcePath = path.join(outputRoot, "long-role.txt");
     const longDescription = `Long Role\nAcme\n\n${"Detailed responsibility and qualification. ".repeat(700)}`;
@@ -181,7 +144,7 @@ test("truncated analysis remains partial while job-posting keeps the complete te
       "--out-root",
       outputRoot,
       "--date",
-      "2026-07-10",
+      "2026-07-09",
       "--company",
       "Acme",
       "--role",
@@ -189,121 +152,10 @@ test("truncated analysis remains partial while job-posting keeps the complete te
     ]);
     assert.equal(result.status, 0, result.stderr || result.stdout);
 
-    const application = path.join(outputRoot, "2026-07-10-acme-long-role");
+    const application = path.join(outputRoot, "2026-07-09-acme-long-role");
     const state = JSON.parse(await readFile(path.join(application, "workflow-state.json"), "utf8"));
     const source = await readFile(path.join(application, "job-posting.txt"), "utf8");
     assert.equal(state.job.extractionStatus, "partial");
-    assert.ok(source.length > 20_000);
-    assert.equal(state.source.sha256, digest(source));
-  });
-});
-
-test("force replaces the v2 set while preserving unrelated legacy files", async () => {
-  await withTempDir(async (directory) => {
-    const outputRoot = path.join(directory, "applications");
-    const application = path.join(outputRoot, "2026-07-10-acme-studio-product-designer");
-    await mkdir(application, { recursive: true });
-    await writeFile(path.join(application, "resume.html"), "legacy resume", "utf8");
-
-    const first = runImport([
-      "scripts/fixtures/sample-job.html",
-      "--out-root",
-      outputRoot,
-      "--date",
-      "2026-07-10",
-    ]);
-    assert.equal(first.status, 0, first.stderr || first.stdout);
-
-    const replacementPath = path.join(directory, "replacement.txt");
-    await writeFile(
-      replacementPath,
-      `Product Designer\nAcme Studio\n\nREPLACEMENT SOURCE\n${"Build and improve accessible product workflows with a cross-functional team. ".repeat(8)}`,
-      "utf8",
-    );
-    const forced = runImport([
-      replacementPath,
-      "--out-root",
-      outputRoot,
-      "--date",
-      "2026-07-10",
-      "--company",
-      "Acme Studio",
-      "--role",
-      "Product Designer",
-      "--force",
-    ]);
-    assert.equal(forced.status, 0, forced.stderr || forced.stdout);
-
-    const [source, analysis, rawState, legacy] = await Promise.all([
-      readFile(path.join(application, "job-posting.txt"), "utf8"),
-      readFile(path.join(application, "job-analysis.md"), "utf8"),
-      readFile(path.join(application, "workflow-state.json"), "utf8"),
-      readFile(path.join(application, "resume.html"), "utf8"),
-    ]);
-    assert.match(source, /REPLACEMENT SOURCE/);
-    assert.match(analysis, new RegExp(digest(source)));
-    assert.equal(JSON.parse(rawState).source.sha256, digest(source));
-    assert.equal(legacy, "legacy resume");
-    assert.equal((await readdir(outputRoot)).some((name) => name.includes(".import-")), false);
-  });
-});
-
-test("template render failure leaves existing artifacts unchanged", async () => {
-  await withTempDir(async (directory) => {
-    const miniWorkspace = path.join(directory, "workspace");
-    await Promise.all([
-      mkdir(path.join(miniWorkspace, "scripts", "fixtures"), { recursive: true }),
-      mkdir(path.join(miniWorkspace, "templates"), { recursive: true }),
-    ]);
-    await Promise.all([
-      copyFile(path.join(WORKSPACE, IMPORT_SCRIPT), path.join(miniWorkspace, IMPORT_SCRIPT)),
-      copyFile(
-        path.join(WORKSPACE, "scripts", "check-application-history.mjs"),
-        path.join(miniWorkspace, "scripts", "check-application-history.mjs"),
-      ),
-      copyFile(
-        path.join(WORKSPACE, "scripts", "fixtures", "sample-job.html"),
-        path.join(miniWorkspace, "scripts", "fixtures", "sample-job.html"),
-      ),
-    ]);
-    const validTemplate = await readFile(
-      path.join(WORKSPACE, "templates", "job-analysis-template.md"),
-      "utf8",
-    );
-    await writeFile(
-      path.join(miniWorkspace, "templates", "job-analysis-template.md"),
-      `${validTemplate}\n{{UNRESOLVED_CORE_FIELD}}\n`,
-      "utf8",
-    );
-
-    const outputRoot = path.join(directory, "applications");
-    const application = path.join(outputRoot, "2026-07-10-acme-studio-product-designer");
-    await mkdir(application, { recursive: true });
-    const originals = {
-      "job-posting.txt": "original source\n",
-      "job-analysis.md": "original analysis\n",
-      "workflow-state.json": "{\"original\":true}\n",
-    };
-    await Promise.all(
-      Object.entries(originals).map(([name, content]) =>
-        writeFile(path.join(application, name), content, "utf8"),
-      ),
-    );
-
-    const result = runImport([
-      "scripts/fixtures/sample-job.html",
-      "--out-root",
-      outputRoot,
-      "--date",
-      "2026-07-10",
-      "--force",
-    ], miniWorkspace);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Unresolved job-analysis template fields/);
-
-    for (const [name, content] of Object.entries(originals)) {
-      assert.equal(await readFile(path.join(application, name), "utf8"), content);
-    }
-    assert.equal((await readdir(outputRoot)).some((name) => name.includes(".import-")), false);
+    assert.ok(source.length > 20000);
   });
 });

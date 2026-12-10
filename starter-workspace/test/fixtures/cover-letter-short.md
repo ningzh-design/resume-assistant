@@ -1,15 +1,15 @@
-# Avery Example
-
-avery@example.test
+# Casey Example
+Vancouver, BC, Canada
+casey@example.ca | +1 (604) 555-0199
+casey.example | linkedin.com/in/casey-example
 
 Dear Hiring Team,
 
-This synthetic opening states a clear interest in the fixture opportunity.
+This short opening states a clear interest in the opportunity and its users.
 
-This synthetic middle paragraph supplies a fictional example for renderer testing.
+This short middle paragraph gives one relevant example without enough supporting detail.
 
-This synthetic closing explains an invented contribution without a real claim.
+This short closing explains the value Casey hopes to bring to the team.
 
 Sincerely,
-
-Avery Example
+Casey Example

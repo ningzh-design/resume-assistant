@@ -1,19 +1,15 @@
-# Avery Example
-
-Example City, Test Region
-
-avery@example.test | +1 (202) 555-0147
-
-https://portfolio.example.test | https://www.linkedin.com/in/synthetic-cover-fixture
+# Casey Example
+Vancouver, BC, Canada
+casey@example.ca | +1 (604) 555-0199
+casey.example | linkedin.com/in/casey-example
 
 Dear Hiring Team,
 
-I am applying for the Service Designer position at Example Systems because the role focuses on making complicated support processes easier to understand. My synthetic background for this test combines workflow mapping, interview planning, interface writing, and collaborative prototyping. I would bring a practical habit of tracing each design decision to a stated user need, checking assumptions with teammates, and documenting open questions before a concept moves into delivery.
+I am applying for the Product Designer role at Northstar because the team is solving complex workflow problems that need clear, accessible interfaces. My background combines end-to-end product design with five years of customer support, so I am comfortable learning technical domains, identifying the decisions users need to make, and translating dense requirements into practical product experiences. I can contribute research, interaction design, prototyping, and careful collaboration with product and engineering partners from early discovery through delivery.
 
-For the fictional FixtureFlow prototype, I explored how a sample service team could sort requests without losing context between handoffs. I organized invented research notes, mapped a representative journey, and drafted a small set of screens that made ownership and next actions visible. I then reviewed the prototype against synthetic accessibility scenarios and revised labels that could confuse a first-time user. This example contains no real employer, client, product, research participant, result, or performance claim; it exists only to exercise the renderer with realistic prose.
+In Clinic Desk, I designed and launched a browser-based booking tool after studying how front-desk staff handled schedule changes by phone. I mapped the workflow, interviewed users, developed task flows and prototypes, tested key interactions, wrote interface copy, and built a lightweight design system for the final product. One clinic reduced its weekly rescheduling work from about six hours to under two while keeping staff in control of every change. That project taught me to pair automation with transparent feedback, useful defaults, and visible recovery paths.
 
-I would use the same clear and evidence-aware approach at Example Systems: understand the service constraint, make the decision path visible, and invite feedback before details become expensive to change. My broader synthetic fixture profile also includes facilitation and technical writing, which would help me explain tradeoffs across design, product, and engineering conversations. I would be glad to discuss the [FixtureFlow test case](https://portfolio.example.test/fixtureflow) and how its deliberately fictional decisions support a reliable, accessible workflow.
+I would bring Northstar a structured but flexible way of working. My support desk and co-op experience trained me to clarify ambiguous requirements, review edge cases, document decisions, and communicate with specialists who use different vocabulary. Combined with my recent product work, that background helps me connect user needs with implementation constraints without losing sight of quality. I would welcome the opportunity to discuss the Clinic Desk case study, explain the design judgments behind it, and learn how your team measures successful outcomes for customers.
 
 Sincerely,
-
-Avery Example
+Casey Example

@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{DOCUMENT_TITLE}}</title>
-    <link rel="stylesheet" href="{{STYLES_HREF}}" />
+    <!-- Generated files keep their stylesheet beside the HTML: {{STYLES_HREF}} -->
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="letter-shell" aria-label="Cover letter preview">
@@ -12,7 +13,13 @@
         <header class="cover-letter-header">
           <section class="cover-contact" aria-label="Contact information">
             <h1>{{NAME}}</h1>
-            <p>{{CONTACT_LINES}}</p>
+            <p>
+              <a href="{{EMAIL_HREF}}">{{EMAIL}}</a><br />
+              <a href="{{PORTFOLIO_HREF}}">{{PORTFOLIO}}</a><br />
+              <a href="{{LINKEDIN_HREF}}">{{LINKEDIN}}</a><br />
+              {{PHONE}}<br />
+              {{LOCATION}}
+            </p>
           </section>
         </header>
 

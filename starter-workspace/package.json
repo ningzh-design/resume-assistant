@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "A starter workspace for an AI-assisted resume tailoring workflow.",
+  "description": "Starter workspace for an AI-assisted job search: lane base resumes, five-minute triage, evidence-checked tailoring, cover letters and a funnel report.",
   "engines": {
     "node": ">=20.18.1"
   },
@@ -11,19 +11,32 @@
     "doctor": "node scripts/doctor.mjs",
     "serve": "node scripts/serve.mjs",
     "search-jobs": "node scripts/search-linkedin-jobs.mjs",
+    "setup-crawl4ai": "bash scripts/setup-crawl4ai.sh",
     "import-job": "node scripts/import-job.mjs",
     "check-history": "node scripts/check-application-history.mjs",
+    "triage": "node scripts/triage.mjs",
+    "find-evidence": "node scripts/find-evidence.mjs",
+    "check-analysis": "node scripts/check-analysis.mjs",
+    "start-resume": "node scripts/start-resume.mjs",
+    "check-priority": "node scripts/check-application-priority.mjs",
     "compare": "node scripts/generate-compare-preview.mjs",
     "cover-letter": "node scripts/generate-cover-letter-html.mjs",
+    "humanizer-gate": "node scripts/humanizer-gate.mjs",
     "export-pdf": "node scripts/export-resume-pdf.mjs",
     "check-ats": "node scripts/check-ats-keywords.mjs",
     "verify-layout": "node scripts/verify-layout.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:crawl4ai": "node test/crawl4ai-browser.mjs",
     "audit": "npm run check:scripts && npm test && npm run doctor",
-    "check:scripts": "node --check scripts/search-linkedin-jobs.mjs && node --check scripts/import-job.mjs && node --check scripts/check-application-history.mjs && node --check scripts/check-ats-keywords.mjs && node --check scripts/generate-compare-preview.mjs && node --check scripts/generate-cover-letter-html.mjs && node --check scripts/export-resume-pdf.mjs && node --check scripts/verify-layout.mjs && node --check scripts/serve.mjs && node --check scripts/doctor.mjs"
+    "check:scripts": "bash -n scripts/setup-crawl4ai.sh && node -e \"JSON.parse(require('fs').readFileSync('workspace.config.json','utf8'))\" && node --check scripts/crawl-careers.mjs && node --check scripts/search-linkedin-jobs.mjs && node --check scripts/job-alerts.mjs && node --check scripts/indeed-connector.mjs && node --check scripts/import-job.mjs && node --check scripts/check-application-history.mjs && node --check scripts/check-application-priority.mjs && node --check scripts/triage.mjs && node --check scripts/find-evidence.mjs && node --check scripts/check-analysis.mjs && node --check scripts/start-resume.mjs && node --check scripts/funnel.mjs && node --check scripts/mail-scan.mjs && node --check scripts/check-ats-keywords.mjs && node --check scripts/generate-compare-preview.mjs && node --check scripts/generate-cover-letter-html.mjs && node --check scripts/humanizer-gate.mjs && node --check scripts/export-resume-pdf.mjs && node --check scripts/verify-layout.mjs && node --check scripts/serve.mjs && node --check scripts/doctor.mjs && node --check scripts/portfolio-campaigns.mjs && node --check scripts/lib/workspace-config.mjs && node --check scripts/lib/entry-level.mjs && node --check scripts/lib/humanizer-gate.mjs && node --check scripts/lib/metrics-canvas.mjs && node --check scripts/lib/portfolio-links.mjs && node --check scripts/lib/print-layout.mjs && node --check scripts/lib/top-third.mjs && node --check scripts/lib/vertical-balance.mjs",
+    "funnel": "node scripts/funnel.mjs",
+    "mail-scan": "node scripts/mail-scan.mjs",
+    "indeed-connector": "node scripts/indeed-connector.mjs",
+    "portfolio-campaigns": "node scripts/portfolio-campaigns.mjs"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.8",
+    "@material/web": "2.5.0",
     "canvas": "^3.2.3",
     "cheerio": "^1.2.0",
     "ts-jobspy": "^2.0.3"

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -10,7 +9,9 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+
 const SECTION_ORDER = [
   "Header",
   "Summary",
@@ -42,15 +43,12 @@ async function main() {
   const outputPath = path.resolve(
     args.outputPath || path.join(path.dirname(targetPath), "compare.html"),
   );
-  const statePath = path.join(path.dirname(targetPath), "workflow-state.json");
 
   await assertFile(basePath, "Base resume HTML");
   await assertFile(targetPath, "Target resume HTML");
-  const workflowState = await readOptionalWorkflowState(statePath);
   await assertDistinctOutputPath(outputPath, [
     { filePath: basePath, label: "base resume" },
     { filePath: targetPath, label: "target resume" },
-    { filePath: statePath, label: "workflow state" },
   ]);
   await mkdir(path.dirname(outputPath), { recursive: true });
 
@@ -68,14 +66,7 @@ async function main() {
   });
 
   await atomicWriteFile(outputPath, renderComparePage(model));
-  if (workflowState) {
-    await updateWorkflowStateAfterCompare(
-      workflowState,
-      statePath,
-      targetPath,
-      outputPath,
-    );
-  }
+  await updateWorkflowStateAfterCompare(targetPath, outputPath);
   console.log(`Created ${path.relative(process.cwd(), outputPath)}`);
 }
 
@@ -122,7 +113,7 @@ Options:
   --help, -h             Show this help.
 
 Examples:
-  node scripts/generate-compare-preview.mjs applications/2026-06-14-amd-ux-ui-designer/resume.html
+  node scripts/generate-compare-preview.mjs applications/2026-01-15-example-co-product-designer/resume.html
   node scripts/generate-compare-preview.mjs resume.html --base base/index.html --output compare.html
 `);
 }
@@ -181,15 +172,13 @@ function buildCompareModel({ baseHtml, targetHtml, basePath, targetPath, outputP
 
 function orderSectionNames(names) {
   const uniqueNames = Array.from(new Set(names));
-  const preferredOrder = new Map(
-    SECTION_ORDER.map((name, index) => [name, index]),
-  );
+  const order = new Map(SECTION_ORDER.map((name, index) => [name, index]));
 
   return uniqueNames
     .map((name, discoveryIndex) => ({
       name,
       discoveryIndex,
-      orderIndex: preferredOrder.get(name) ?? Number.POSITIVE_INFINITY,
+      orderIndex: order.get(name) ?? Number.POSITIVE_INFINITY,
     }))
     .sort((left, right) => {
       return (
@@ -239,56 +228,47 @@ async function atomicWriteFile(outputPath, contents) {
   }
 }
 
-async function readOptionalWorkflowState(statePath) {
-  try {
-    const state = JSON.parse(await readFile(statePath, "utf8"));
-    validateWorkflowState(state, statePath);
-    return state;
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    if (error.message.startsWith("Invalid workflow state")) throw error;
-    throw new Error(`Invalid workflow state JSON: ${statePath}: ${error.message}`);
-  }
-}
-
-function validateWorkflowState(state, statePath) {
-  if (!isPlainObject(state)) {
-    throw new Error(`Invalid workflow state JSON: ${statePath}: root value must be an object`);
-  }
-  for (const key of ["decisions", "checks", "outputs"]) {
-    if (state[key] !== undefined && !isPlainObject(state[key])) {
-      throw new Error(
-        `Invalid workflow state JSON: ${statePath}: ${key} must be an object`,
-      );
-    }
-  }
-}
-
-async function updateWorkflowStateAfterCompare(
-  state,
-  statePath,
-  targetPath,
-  outputPath,
-) {
+async function updateWorkflowStateAfterCompare(targetPath, outputPath) {
   const stateDirectory = path.dirname(targetPath);
+  const statePath = path.join(stateDirectory, "workflow-state.json");
+  const state = await readOptionalWorkflowState(statePath);
+  if (!state) return false;
+
+  const decisions = isPlainObject(state.decisions) ? state.decisions : {};
+  const checks = isPlainObject(state.checks) ? state.checks : {};
+  const outputs = isPlainObject(state.outputs) ? state.outputs : {};
   const nextState = {
     ...state,
     updatedAt: new Date().toISOString(),
     decisions: {
-      ...(state.decisions || {}),
+      ...decisions,
       compare: "generated",
     },
     checks: {
-      ...(state.checks || {}),
+      ...checks,
       compare: "passed",
     },
     outputs: {
-      ...(state.outputs || {}),
+      ...outputs,
       compare: relativeStatePath(stateDirectory, outputPath),
     },
   };
 
   await atomicWriteFile(statePath, `${JSON.stringify(nextState, null, 2)}\n`);
+  return true;
+}
+
+async function readOptionalWorkflowState(statePath) {
+  try {
+    const parsed = JSON.parse(await readFile(statePath, "utf8"));
+    if (!isPlainObject(parsed)) {
+      throw new Error("root value must be an object");
+    }
+    return parsed;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`Invalid workflow state JSON: ${statePath}: ${error.message}`);
+  }
 }
 
 function isPlainObject(value) {

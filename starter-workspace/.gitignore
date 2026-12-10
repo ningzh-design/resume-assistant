@@ -15,3 +15,8 @@ reports/
 
 # Private agent instructions
 .private-rules.md
+
+# Local tool state
+.tmp/
+.venv-crawl4ai/
+.crawl4ai/

@@ -1,6 +1,6 @@
 # Application Log
 
-Use this file to track job applications after the user confirms the intended status. Do not mark a role as submitted unless the user explicitly confirms submission.
+Track applications here after the user asks for tracking or supplies a status. Never mark a role `Submitted` unless the user states that submission occurred. Rules: `workflows/application-log.md`.
 
-| Date | Company | Role | Location | Status | Application Folder | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
+| ID | Application Date | Company | Role | Location | Work Arrangement | Salary Range | Job URL | Job Content Summary | Resume PDF | Application Method | Application Status | Follow-up Notes | Recruiter Feedback | Result | Last Updated | Updated By |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

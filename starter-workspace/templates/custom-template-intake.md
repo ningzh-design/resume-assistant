@@ -11,7 +11,7 @@ Use this checklist when the user wants to create a Resume Assistant template fro
 
 ## Page Targets
 
-- Resume page target: 1 page / 2 pages / other explicit limit
+- Resume page target: default one-page North American Letter / 2 pages / other explicit limit
 - Strict one-page resume required: yes / no
 - Cover letter page target:
 

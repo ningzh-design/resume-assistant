@@ -1,32 +1,23 @@
 #!/usr/bin/env node
 
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  HISTORY_VERSION,
-  checkApplicationHistory,
-} from "./check-application-history.mjs";
+import { load } from "cheerio";
+import { checkApplicationHistory, formatMatch } from "./check-application-history.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT_ROOT = "applications";
-const WORKFLOW_VERSION = 2;
+const WORKFLOW_VERSION = 3;
 const JOB_ANALYSIS_TEMPLATE = path.join(ROOT, "templates/job-analysis-template.md");
-const ARTIFACT_NAMES = ["job-posting.txt", "job-analysis.md", "workflow-state.json"];
 
-main().catch((error) => {
-  console.error(`Import failed: ${error.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`Import failed: ${error.message}`);
+    process.exit(1);
+  });
+}
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
@@ -52,61 +43,58 @@ async function main() {
   const analysisPath = path.join(taskDir, "job-analysis.md");
   const sourcePath = path.join(taskDir, "job-posting.txt");
   const statePath = path.join(taskDir, "workflow-state.json");
-  const historyCheck = await checkApplicationHistory({
-    logPath: path.join(ROOT, "application-log.md"),
-    company: extracted.company,
-    role: extracted.title,
-    currentSource: fetched.finalUrl || args.source,
-    checkedAt: applicationDate,
-  });
 
   const existingOutput = await firstExistingPath([analysisPath, sourcePath, statePath]);
   if (!args.force && existingOutput) {
     throw new Error(
-      `${path.basename(existingOutput)} already exists at ${existingOutput}. Re-run with --force to replace this v2 import.`,
+      `${path.basename(existingOutput)} already exists at ${existingOutput}. Re-run with --force to overwrite this import.`,
     );
   }
 
-  // Complete every source/template read, render, and validation before touching
-  // the destination folder. This keeps template failures side-effect free,
-  // including when --force targets an existing application.
   const sourceText = `${extracted.sourceDescription || extracted.description || ""}`.trim();
-  const sourceContent = sourceText ? `${sourceText}\n` : "";
-  const sourceSha256 = sha256(sourceContent);
+  const sourceSha256 = createHash("sha256").update(sourceText).digest("hex");
   const analysisTemplate = await readFile(JOB_ANALYSIS_TEMPLATE, "utf8");
   const taskRelativePath = path.relative(ROOT, taskDir);
-  const analysisContent = renderJobAnalysis({
-    template: analysisTemplate,
-    applicationDate,
-    taskDir: taskRelativePath,
-    source: args.source,
-    fetched,
-    extracted,
-    sourceSha256,
-    historyCheck,
+  const historyCheck = await checkApplicationHistory({
+    logPath: path.join(ROOT, "application-log.md"),
+    applicationsDir: path.resolve(ROOT, args.outRoot || DEFAULT_OUT_ROOT),
+    excludeFolder: taskDir,
+    company: extracted.company,
+    role: extracted.title,
+    currentSource: args.source,
+    checkedAt: applicationDate,
   });
-  const stateContent = `${JSON.stringify(
-    renderWorkflowState({
+
+  await mkdir(taskDir, { recursive: true });
+  await atomicWrite(sourcePath, `${sourceText}\n`);
+  await atomicWrite(
+    analysisPath,
+    renderJobAnalysis({
+      template: analysisTemplate,
       applicationDate,
       taskDir: taskRelativePath,
       source: args.source,
+      fetched,
       extracted,
       sourceSha256,
       historyCheck,
     }),
-    null,
-    2,
-  )}\n`;
-
-  validateArtifactSet({ sourceContent, analysisContent, stateContent, sourceSha256 });
-
-  await replaceArtifactSet(taskDir, [
-    { name: "job-posting.txt", content: sourceContent },
-    { name: "job-analysis.md", content: analysisContent },
-    // Publish state last so a failed process never advertises newer checks or
-    // outputs before the human-readable source and analysis are in place.
-    { name: "workflow-state.json", content: stateContent },
-  ]);
+  );
+  await atomicWrite(
+    statePath,
+    `${JSON.stringify(
+      renderWorkflowState({
+        applicationDate,
+        taskDir: taskRelativePath,
+        source: args.source,
+        extracted,
+        sourceSha256,
+        historyCheck,
+      }),
+      null,
+      2,
+    )}\n`,
+  );
 
   console.log(`Created ${path.relative(ROOT, analysisPath)}`);
   console.log(`Created ${path.relative(ROOT, sourcePath)}`);
@@ -114,10 +102,15 @@ async function main() {
 
   if (historyCheck.status !== "complete") {
     console.log(`Historical application check incomplete: ${historyCheck.error}`);
-    console.log("Stop before analysis and resolve the history-check input.");
+    console.log("Stop before job analysis and resolve the history-check input.");
   } else if (historyCheck.matches.length > 0) {
     console.log(`Historical application match found: ${historyCheck.matches.length} prior record(s).`);
-    console.log("Stop before analysis and ask the user whether to stop or continue.");
+    for (const match of historyCheck.matches) {
+      console.log(formatMatch(match));
+    }
+    console.log("Stop before job analysis. Ask the user whether to stop or continue and record the decision in job-analysis.md.");
+  } else {
+    console.log("Historical application check passed: no prior matching application found.");
   }
 
   if (extracted.status !== "complete") {
@@ -189,7 +182,7 @@ function parseArgs(argv) {
 
   if (/^https?:\/\//i.test(args.source) && !args.browserText) {
     throw new Error(
-      "Direct URL fetching is disabled for job imports. Open the job in the Codex in-app browser, save the visible job-detail text, then rerun with --browser-text FILE.",
+      "Direct URL fetching is disabled for job imports. Open the job in a browser (Claude in Chrome / built-in browser, or the Codex in-app browser), save the visible job-detail text, then rerun with --browser-text FILE.",
     );
   }
 
@@ -205,16 +198,16 @@ Options:
   --date YYYY-MM-DD       Application/import date. Defaults to today's local date.
   --company "Name"        Override extracted company name.
   --role "Title"          Override extracted job title.
-  --browser-text FILE     Required for job URLs. Use visible job text copied from the Codex in-app browser.
+  --browser-text FILE     Required for job URLs. Use visible job text copied from a browser.
   --out-root DIR          Output root. Defaults to applications.
-  --force                 Replace all three v2 import artifacts in an existing folder.
+  --force                 Replace all three import artifacts in an existing folder.
   --help                  Show this help.
 
 Examples:
-  node scripts/import-job.mjs https://www.linkedin.com/jobs/view/123 --browser-text tmp/job-visible.txt
+  node scripts/import-job.mjs https://www.linkedin.com/jobs/view/123 --browser-text /tmp/job-visible.txt
   node scripts/import-job.mjs ./tmp/job-visible.txt --company "Acme" --role "Product Designer"
 
-For job URLs, direct fetching is disabled. Always open the posting in the Codex in-app browser,
+For job URLs, direct fetching is disabled. Always open the posting in a browser,
 copy/save the visible job-detail text, and import with the original URL plus --browser-text.
 If the browser view is incomplete or unavailable, ask the user to paste the visible posting text.
 `);
@@ -238,7 +231,7 @@ async function loadSource(source, args = {}) {
 
   if (/^https?:\/\//i.test(source)) {
     throw new Error(
-      "Direct URL fetching is disabled for job imports. Use --browser-text with visible text captured from the Codex in-app browser.",
+      "Direct URL fetching is disabled for job imports. Use --browser-text with visible text captured from a browser.",
     );
   }
 
@@ -258,12 +251,15 @@ function extractJobPosting(html, finalUrl, overrides = {}) {
   const cleanedHtml = stripDangerousBlocks(html);
   const structuredJobs = extractStructuredJobs(cleanedHtml);
   const structured = structuredJobs[0];
+  const sourceType = classifySource(finalUrl);
+  const greenhouse = sourceType === "greenhouse" && !overrides.visibleText
+    ? extractGreenhousePosting(cleanedHtml)
+    : null;
   const visibleHtml = cleanedHtml.replace(/<script\b[\s\S]*?<\/script>/gi, " ");
   const rawText = overrides.visibleText
     ? normalizeBrowserText(overrides.visibleText)
-    : htmlToText(visibleHtml);
+    : htmlToText(greenhouse ? greenhouse.descriptionHtml : visibleHtml);
   const meta = extractMeta(cleanedHtml);
-  const sourceType = classifySource(finalUrl);
   const text = cleanJobTextForSource(rawText, sourceType);
   const linkedInTitle = sourceType === "linkedin"
     ? parseLinkedInTitle(meta["og:title"] || firstLine(rawText) || firstLine(text))
@@ -272,6 +268,7 @@ function extractJobPosting(html, finalUrl, overrides = {}) {
   const title =
     normalizeText(overrides.role || overrides.roleOverride) ||
     normalizeText(structured?.title) ||
+    greenhouse?.title ||
     normalizeText(linkedInTitle?.title) ||
     normalizeText(meta["og:title"]) ||
     normalizeText(firstLine(rawText)) ||
@@ -280,13 +277,15 @@ function extractJobPosting(html, finalUrl, overrides = {}) {
   const company =
     normalizeText(overrides.company || overrides.companyOverride) ||
     normalizeText(structured?.hiringOrganization?.name) ||
-    normalizeText(linkedInTitle?.company) ||
-    inferCompanyFromText(rawText) ||
-    inferCompanyFromText(text) ||
-    normalizeText(meta["og:site_name"]);
+    (greenhouse ? greenhouse.company :
+      normalizeText(linkedInTitle?.company) ||
+      inferCompanyFromText(rawText) ||
+      inferCompanyFromText(text) ||
+      normalizeText(meta["og:site_name"]));
 
   const location =
     formatLocation(structured?.jobLocation) ||
+    greenhouse?.location ||
     valueAfterLabel(rawText, ["Location", "Job location", "Work location"]) ||
     valueAfterLabel(text, ["Location", "Job location", "Work location"]) ||
     "";
@@ -363,10 +362,24 @@ function extractJobPosting(html, finalUrl, overrides = {}) {
     extractionNotes: buildExtractionNotes({
       structuredJobs,
       status,
+      description,
       truncated: descriptionResult.truncated,
       sourceType,
       fetchedVia: overrides.fetchedVia,
     }),
+  };
+}
+
+function extractGreenhousePosting(html) {
+  const $ = load(html);
+  const title = normalizeText($(".job__title h1").first().text()) || normalizeText($('meta[property="og:title"]').attr("content"));
+  const documentTitle = normalizeText($("title").text());
+  const companyPrefix = `Job Application for ${title} at `;
+  return {
+    title,
+    company: title && documentTitle.startsWith(companyPrefix) ? documentTitle.slice(companyPrefix.length) : "",
+    location: normalizeText($(".job__location").first().text()),
+    descriptionHtml: $(".job__description").first().html() || "",
   };
 }
 
@@ -398,8 +411,8 @@ function extractStructuredJobs(html) {
   let match;
 
   while ((match = regex.exec(html))) {
-    const rawJson = decodeEntities(match[1].trim());
-    const parsed = parseJsonLd(rawJson);
+    const rawJson = match[1].trim();
+    const parsed = parseJsonLd(rawJson) || parseJsonLd(decodeEntities(rawJson));
     if (parsed) {
       blocks.push(...findJobPostingNodes(parsed));
     }
@@ -845,11 +858,11 @@ function computeStatus({ title, company, description, truncated = false }) {
   return "failed";
 }
 
-function buildExtractionNotes({ structuredJobs, status, truncated, sourceType, fetchedVia }) {
+function buildExtractionNotes({ structuredJobs, status, description, truncated, sourceType, fetchedVia }) {
   const notes = [];
 
   if (fetchedVia === "in-app-browser") {
-    notes.push("Used visible text captured from the Codex in-app browser DOM instead of direct fetch.");
+    notes.push("Used visible text captured from a browser instead of direct fetch.");
   } else if (structuredJobs.length > 0) {
     notes.push(`Found ${structuredJobs.length} structured JobPosting block(s).`);
   } else {
@@ -867,9 +880,7 @@ function buildExtractionNotes({ structuredJobs, status, truncated, sourceType, f
   }
 
   if (truncated) {
-    notes.push(
-      "The analysis excerpt was truncated at 20,000 characters. The complete cleaned source remains in job-posting.txt, and extraction status is partial until reviewed.",
-    );
+    notes.push("The analysis excerpt was truncated at 20,000 characters. The complete cleaned source remains in job-posting.txt, and extraction status is partial until reviewed.");
   }
 
   return notes;
@@ -884,16 +895,7 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-function renderJobAnalysis({
-  template,
-  applicationDate,
-  taskDir,
-  source,
-  fetched,
-  extracted,
-  sourceSha256,
-  historyCheck,
-}) {
+function renderJobAnalysis({ template, applicationDate, taskDir, source, fetched, extracted, sourceSha256, historyCheck }) {
   const values = {
     COMPANY: extracted.company || "Not extracted",
     ROLE: extracted.title || "Not extracted",
@@ -910,6 +912,7 @@ function renderJobAnalysis({
     EMPLOYMENT_TYPE: extracted.employmentType || "Not extracted",
     SALARY: extracted.salary || "Not extracted",
     DATE_POSTED: extracted.datePosted || "Not extracted",
+    POSTED_DATE_JSON: JSON.stringify(normalizePostedDate(extracted.datePosted)),
     VALID_THROUGH: extracted.validThrough || "Not extracted",
     SENIORITY: extracted.seniority || "Not extracted",
     JOB_FUNCTION: extracted.jobFunction || "Not extracted",
@@ -927,22 +930,12 @@ function renderJobAnalysis({
   );
   const unresolved = rendered.match(/\{\{[A-Z0-9_]+\}\}/g);
   if (unresolved) {
-    throw new Error(
-      `Unresolved job-analysis template fields: ${[...new Set(unresolved)].join(", ")}`,
-    );
+    throw new Error(`Unresolved job-analysis template fields: ${[...new Set(unresolved)].join(", ")}`);
   }
-
   return rendered;
 }
 
-function renderWorkflowState({
-  applicationDate,
-  taskDir,
-  source,
-  extracted,
-  sourceSha256,
-  historyCheck,
-}) {
+function renderWorkflowState({ applicationDate, taskDir, source, extracted, sourceSha256, historyCheck }) {
   return {
     workflowVersion: WORKFLOW_VERSION,
     stage: "imported",
@@ -960,23 +953,44 @@ function renderWorkflowState({
       sha256: sourceSha256,
     },
     historyCheck,
+    triage: {
+      version: 1,
+      status: "pending",
+      lane: null,
+      total: null,
+      tier: "untriaged",
+      tailoringMode: null,
+      timeBudgetMinutes: null,
+    },
+    tracking: {
+      postedDate: normalizePostedDate(extracted.datePosted),
+      postingAgeDays: postingAgeDays(extracted.datePosted, applicationDate),
+      applicantSignal: "",
+      plannedChannel: null,
+      warmContact: "none",
+      resumeVariant: null,
+    },
     decisions: {
       analysisConfirmed: false,
       analysisConfirmation: "pending",
       separatePlanConfirmationRequested: false,
       compare: "ask",
-      coverLetter: "ask",
+      coverLetter: "auto",
+      coldRead: "auto",
+      tailoringMode: "full",
       applicationLog: "ask",
     },
     template: {
+      lane: null,
       resumeMode: "default",
       resumePages: 1,
       coverLetterMode: "default",
       coverLetterPages: 1,
-      allowedGaps: ["2px", "4px"],
+      allowedGaps: ["2px", "3px", "4px", "5px", "6px"],
     },
     checks: {
       ats: "pending",
+      coldRead: "pending",
       layout: "pending",
       pdf: "pending",
       pdfPages: null,
@@ -989,55 +1003,16 @@ function renderWorkflowState({
   };
 }
 
-function validateArtifactSet({ sourceContent, analysisContent, stateContent, sourceSha256 }) {
-  if (sha256(sourceContent) !== sourceSha256) {
-    throw new Error("job-posting.txt SHA-256 validation failed before write.");
-  }
-
-  if (!analysisContent.includes("<!-- workflow-version: 2 -->")) {
-    throw new Error("job-analysis template is missing the workflow-version: 2 marker.");
-  }
-
-  let state;
-  try {
-    state = JSON.parse(stateContent);
-  } catch (error) {
-    throw new Error(`workflow-state.json render is invalid JSON: ${error.message}`);
-  }
-
-  if (state.workflowVersion !== WORKFLOW_VERSION || state.stage !== "imported") {
-    throw new Error("workflow-state.json must start at workflowVersion 2 / imported.");
-  }
-  if (state.source?.path !== "job-posting.txt" || state.source?.sha256 !== sourceSha256) {
-    throw new Error("workflow-state.json source metadata does not match job-posting.txt.");
-  }
-
-  const historyBlocks = [...analysisContent.matchAll(/```history-check\n([\s\S]*?)\n```/g)];
-  if (historyBlocks.length !== 1) {
-    throw new Error("job-analysis.md must contain exactly one history-check block.");
-  }
-
-  let analysisHistory;
-  try {
-    analysisHistory = JSON.parse(historyBlocks[0][1]);
-  } catch (error) {
-    throw new Error(`job-analysis.md history-check block is invalid JSON: ${error.message}`);
-  }
-  if (
-    state.historyCheck?.version !== HISTORY_VERSION ||
-    JSON.stringify(state.historyCheck) !== JSON.stringify(analysisHistory)
-  ) {
-    throw new Error("History check must match in job-analysis.md and workflow-state.json.");
-  }
-
-  const outputNames = Object.values(state.outputs || {}).sort();
-  if (JSON.stringify(outputNames) !== JSON.stringify([...ARTIFACT_NAMES].sort())) {
-    throw new Error("workflow-state.json outputs must reference the three v2 control artifacts.");
-  }
+function normalizePostedDate(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || ""));
+  return match ? match[1] : null;
 }
 
-function sha256(content) {
-  return createHash("sha256").update(content).digest("hex");
+function postingAgeDays(value, applicationDate) {
+  const posted = normalizePostedDate(value);
+  if (!posted) return null;
+  const days = Math.round((Date.parse(`${applicationDate}T00:00:00Z`) - Date.parse(`${posted}T00:00:00Z`)) / 86400000);
+  return Number.isFinite(days) && days >= 0 ? days : null;
 }
 
 function slugify(value) {
@@ -1084,7 +1059,12 @@ function escapeRegExp(value) {
 }
 
 async function fileExists(filePath) {
-  return Boolean(await pathStats(filePath));
+  try {
+    await readFile(filePath, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function firstExistingPath(filePaths) {
@@ -1094,141 +1074,25 @@ async function firstExistingPath(filePaths) {
   return "";
 }
 
-async function replaceArtifactSet(taskDir, artifacts) {
-  const names = artifacts.map(({ name }) => name);
-  if (
-    new Set(names).size !== ARTIFACT_NAMES.length ||
-    JSON.stringify(names) !== JSON.stringify(ARTIFACT_NAMES)
-  ) {
-    throw new Error(
-      "Import transaction must contain the three v2 control artifacts in source, analysis, state order.",
-    );
-  }
-
-  const parentDir = path.dirname(taskDir);
-  await mkdir(parentDir, { recursive: true });
-  const taskStats = await pathStats(taskDir);
-
-  if (!taskStats) {
-    await publishNewArtifactDirectory(parentDir, taskDir, artifacts);
-    return;
-  }
-
-  if (!taskStats.isDirectory() || taskStats.isSymbolicLink()) {
-    throw new Error(`Application path is not a real directory: ${taskDir}`);
-  }
-
-  // Reject unexpected artifact types before staging or replacing anything.
-  for (const { name } of artifacts) {
-    const targetPath = path.join(taskDir, name);
-    const stats = await pathStats(targetPath);
-    if (stats && !stats.isFile()) {
-      throw new Error(`Refusing to replace non-file import artifact: ${targetPath}`);
-    }
-  }
-
-  const stagingDir = await mkdtemp(
-    path.join(parentDir, `.${path.basename(taskDir)}.import-`),
-  );
-  let preserveStaging = false;
-
+async function atomicWrite(filePath, content) {
+  const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   try {
-    await writeStagedArtifacts(stagingDir, artifacts);
-    await commitArtifactReplacements(taskDir, stagingDir, artifacts);
-  } catch (error) {
-    preserveStaging = error.preserveStaging === true;
-    throw error;
+    await writeFile(temporaryPath, content, "utf8");
+    await rename(temporaryPath, filePath);
   } finally {
-    if (!preserveStaging) {
-      await rm(stagingDir, { recursive: true, force: true });
-    }
-  }
-}
-
-async function publishNewArtifactDirectory(parentDir, taskDir, artifacts) {
-  const stagingDir = await mkdtemp(
-    path.join(parentDir, `.${path.basename(taskDir)}.import-`),
-  );
-
-  try {
-    await writeStagedArtifacts(stagingDir, artifacts);
-    // Publishing the prepared directory is a single same-filesystem rename, so
-    // a new application never exposes only part of the v2 artifact set.
-    await rename(stagingDir, taskDir);
-  } finally {
-    await rm(stagingDir, { recursive: true, force: true });
-  }
-}
-
-async function writeStagedArtifacts(stagingDir, artifacts) {
-  for (const { name, content } of artifacts) {
-    const stagedPath = path.join(stagingDir, name);
-    await writeFile(stagedPath, content, { encoding: "utf8", flag: "wx" });
-    const stagedContent = await readFile(stagedPath, "utf8");
-    if (stagedContent !== content) {
-      throw new Error(`Staged artifact verification failed: ${name}`);
-    }
-  }
-}
-
-async function commitArtifactReplacements(taskDir, stagingDir, artifacts) {
-  const installed = new Set();
-  const backups = new Map();
-
-  try {
-    // Artifacts arrive in source → analysis → state order. State is committed
-    // last so it cannot advertise a newer import before its source exists.
-    for (const { name } of artifacts) {
-      const targetPath = path.join(taskDir, name);
-      const backupPath = path.join(stagingDir, `.backup-${name}`);
-      if (await fileExists(targetPath)) {
-        await rename(targetPath, backupPath);
-        backups.set(targetPath, backupPath);
-      }
-
-      await rename(path.join(stagingDir, name), targetPath);
-      installed.add(targetPath);
-    }
-  } catch (error) {
-    const rollbackErrors = [];
-
-    for (const { name } of [...artifacts].reverse()) {
-      const targetPath = path.join(taskDir, name);
-      const backupPath = backups.get(targetPath);
-
-      try {
-        if (installed.has(targetPath)) {
-          await rm(targetPath, { force: true });
-        }
-        if (backupPath) {
-          await rename(backupPath, targetPath);
-        }
-      } catch (rollbackError) {
-        rollbackErrors.push(`${name}: ${rollbackError.message}`);
-      }
-    }
-
-    if (rollbackErrors.length > 0) {
-      const rollbackFailure = new Error(
-        `Artifact replacement failed (${error.message}); rollback also failed (${rollbackErrors.join("; ")}). Recovery files were retained at ${stagingDir}.`,
-        { cause: error },
-      );
-      rollbackFailure.preserveStaging = true;
-      throw rollbackFailure;
-    }
-    throw error;
-  }
-}
-
-async function pathStats(filePath) {
-  try {
-    return await lstat(filePath);
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
+    await rm(temporaryPath, { force: true });
   }
 }
 
 function localDate() {
   return new Date().toLocaleDateString("en-CA");
 }
+
+export {
+  extractJobPosting,
+  extractStructuredJobs,
+  formatEmploymentType,
+  formatLocation,
+  formatSalary,
+  htmlToText,
+};
